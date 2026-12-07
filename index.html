@@ -524,7 +524,7 @@ function suggestAmount(f){
 }
 function fixedRoute(f){
   const a = acc(f.account_id)?.name || '?';
-  if (f.type === '이체') return `${esc(a)} → ${esc(acc(f.to_account_id)?.name || '?')}`;
+  if (f.type === '이체') { const t = acc(f.to_account_id); return `${esc(a)} → ${esc(t?.name || '?')}${t?.bank ? `(${esc(t.bank)})` : ''}`; }
   if (f.type === '수입') return `${esc(a)}에 들어옴`;
   return `${esc(a)}에서 나감${cat(f.category_id) ? `, ${esc(cat(f.category_id).name)}` : ''}`;
 }
@@ -571,7 +571,7 @@ function viewSettings(){
   const accRows = S.accounts.map(a => {
     const b = S.balances[a.id] ?? 0;
     return `<button class="srow ${a.active ? '' : 'off'}" data-act="ed-open" data-t="accounts" data-id="${a.id}">
-      <span><span class="nm">${esc(a.name)}</span><span class="pill">${esc(a.kind)}</span>${a.active ? '' : '<span class="pill">숨김</span>'}</span>
+      <span><span class="nm">${esc(a.name)}</span><span class="pill">${esc(a.kind)}</span>${a.bank ? `<span class="pill">${esc(a.bank)}</span>` : ''}${a.active ? '' : '<span class="pill">숨김</span>'}</span>
       <span class="r ${b < 0 ? 'neg' : ''}">${won(b)}원</span></button>`;
   }).join('');
   const catRows = ['지출', '수입'].map(t => `<div class="sub-h">${t}</div>` + S.categories.filter(c => c.type === t).map(c =>
