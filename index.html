@@ -37,7 +37,8 @@ button{cursor:pointer;background:none;border:0}
 .month h1 .y{font-size:14px;font-weight:600;color:var(--muted)}
 .icon-btn{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font-size:22px;line-height:1;color:var(--muted)}
 .icon-btn:hover{background:var(--green-soft);color:var(--green)}
-.hh{font-size:13px;color:var(--muted);max-width:40%;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.icon-btn svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.gear.on{color:var(--green);background:var(--green-soft)}
 
 /* 통장 한 장: 홈 숫자 칸 */
 .ledger{margin-top:16px;border:1px solid var(--rule);border-radius:14px;overflow:hidden;display:grid;grid-template-columns:1fr 1fr;
@@ -218,7 +219,6 @@ button{cursor:pointer;background:none;border:0}
 /* 자산 */
 .asset-sum{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin:2px 0 6px}
 .asset-sum b{color:var(--ink);font-weight:720}
-.asset-list{margin:8px -14px 0;border-top:1px solid var(--rule)}
 .asset-list .sub-h{display:flex;justify-content:space-between}
 .asset-list .srow .meta{display:block;font-size:12px;color:var(--muted);font-weight:500;white-space:normal}
 .asset-list .srow .r small{display:block;text-align:right;font-size:11.5px;color:var(--muted);font-weight:500}
@@ -401,6 +401,7 @@ const ICON = {
   list: '<svg viewBox="0 0 24 24"><path d="M5 6.5h14M5 12h14M5 17.5h9"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   fixed: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 9.5h16M8.5 3v4M15.5 3v4M9 14.5l2 2 4-4"/></svg>',
+  assets: '<svg viewBox="0 0 24 24"><path d="M4 8.5h15a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M4 8.5 15 5v3.5"/><circle cx="16" cy="13.8" r="1.1"/></svg>',
   set: '<svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>'
 };
 
@@ -487,20 +488,20 @@ function viewOnboard(){
 
 /* ===== 화면: 본편 ===== */
 function viewShell(){
-  const head = S.tab === 'settings'
-    ? `<h1>설정</h1>`
+  const head = (S.tab === 'settings' || S.tab === 'assets')
+    ? `<h1>${S.tab === 'settings' ? '설정' : '우리 자산'}</h1>`
     : `<div class="month"><button class="icon-btn" data-act="month" data-d="-1" aria-label="이전 달">‹</button>
         <h1><span class="y">${S.ym.slice(0, 4)}</span>${mLabel(S.ym)}</h1>
         <button class="icon-btn" data-act="month" data-d="1" aria-label="다음 달">›</button></div>`;
-  const body = { home: viewHome, list: viewList, fixed: viewFixed, settings: viewSettings }[S.tab]();
+  const body = { home: viewHome, list: viewList, fixed: viewFixed, assets: viewAssets, settings: viewSettings }[S.tab]();
   const tab = (k, label) => `<button data-act="tab" data-tab="${k}" class="${S.tab === k ? 'on' : ''}" ${S.tab === k ? 'aria-current="page"' : ''}>${ICON[k === 'settings' ? 'set' : k]}${label}</button>`;
   return `<div class="wrap ${S.tab === 'home' ? 'wide' : ''}">
-    <header class="top">${head}<span class="hh">${esc(S.household?.name)}</span></header>
+    <header class="top">${head}<button class="icon-btn gear ${S.tab === 'settings' ? 'on' : ''}" data-act="tab" data-tab="settings" aria-label="설정">${ICON.set}</button></header>
     <main>${body}</main></div>
     <nav class="tabs" aria-label="메뉴"><div class="tabs-in">
       ${tab('home', '홈')}${tab('list', '내역')}
       <button class="add" data-act="new-tx" aria-label="새 기록">${ICON.plus}</button>
-      ${tab('fixed', '고정')}${tab('settings', '설정')}
+      ${tab('fixed', '고정')}${tab('assets', '자산')}
     </div></nav>`;
 }
 
@@ -527,7 +528,7 @@ function viewHome(){
     <section class="block"><h2>분류별 지출</h2><div class="page">${catBars()}</div></section>
     <section class="block"><div class="g-head"><h2>최근 기록</h2>${S.tx.length > 6 ? '<button class="link" data-act="tab" data-tab="list">전체 보기</button>' : ''}</div>
       ${txPage(S.tx.slice(0, 6), '아직 기록이 없어요. 아래 + 버튼으로 첫 기록을 남겨 보세요.')}</section>`;
-  return `<div class="home-grid"><div class="home-main">${main}</div><aside class="home-side">${assetSection()}${flowSection()}${trendSection()}</aside></div>`;
+  return `<div class="home-grid"><div class="home-main">${main}</div><aside class="home-side">${flowSection()}${trendSection()}</aside></div>`;
 }
 
 function viewList(){
@@ -552,7 +553,7 @@ function viewList(){
 
 /* ===== 자산 ===== */
 const DEBT_KINDS = new Set(['대출', '기타부채']);
-function assetSection(){
+function viewAssets(){
   const live = S.assets.filter(a => a.active);
   const assets = S.assets.filter(a => !DEBT_KINDS.has(a.kind)), debts = S.assets.filter(a => DEBT_KINDS.has(a.kind));
   const totA = live.filter(a => !DEBT_KINDS.has(a.kind)).reduce((t, a) => t + a.amount, 0);
@@ -560,24 +561,22 @@ function assetSection(){
   const net = totA - totD;
   const last = S.assets.reduce((m, a) => a.updated_at > m ? a.updated_at : m, '');
   const row = a => {
-    const share = !DEBT_KINDS.has(a.kind) && a.active && totA ? Math.round(a.amount / totA * 100) + '%' : '';
+    const debt = DEBT_KINDS.has(a.kind);
+    const share = !debt && a.active && totA ? Math.round(a.amount / totA * 100) + '%' : '';
     const sub = [a.kind, a.owner, a.rate ? `금리 ${a.rate}%` : '', a.active ? '' : '합계 제외'].filter(Boolean).join(', ');
     return `<button class="srow ${a.active ? '' : 'off'}" data-act="ed-open" data-t="assets" data-id="${a.id}">
       <span><span class="nm">${esc(a.name)}</span><span class="meta">${esc(sub)}${a.memo ? `<br>${esc(a.memo)}` : ''}</span></span>
-      <span class="r ${DEBT_KINDS.has(a.kind) ? 'neg-ink' : ''}">${DEBT_KINDS.has(a.kind) ? '−' : ''}${man(a.amount)}${share ? `<small>${share}</small>` : ''}</span></button>`;
+      <span class="r ${debt ? 'neg-ink' : ''}">${debt ? '−' : ''}${man(a.amount)}${share ? `<small>${share}</small>` : ''}</span></button>`;
   };
-  const body = S.assets.length
-    ? `<div class="asset-list">
-        <div class="sub-h"><span>자산</span><span>${won(totA)}원</span></div>${assets.map(row).join('') || '<p class="empty">자산 항목이 없어요.</p>'}
-        <div class="sub-h"><span>부채</span><span>${won(totD)}원</span></div>${debts.map(row).join('') || '<p class="empty">부채 항목이 없어요.</p>'}
-      </div>`
-    : '<p class="empty">보증금, 투자, 자동차, 대출을 추가하면 순자산이 계산돼요.</p>';
-  return `<section class="block"><div class="g-head"><h2>우리 자산</h2><button class="link" data-act="ed-new" data-t="assets">추가</button></div>
-    <div class="page chart">
+  return `<section class="block"><div class="page chart">
       <div class="chart-head"><span class="big ${net < 0 ? 'neg-ink' : ''}">${won(net)}원</span><span class="lbl">순자산 (자산 − 부채)</span></div>
       <div class="asset-sum"><span>자산 <b>${man(totA)}</b></span><span>부채 <b>${man(totD)}</b></span>${last ? `<span>마지막 수정 ${Number(last.slice(5, 7))}.${Number(last.slice(8, 10))}</span>` : ''}</div>
-      ${body}
-    </div><p class="hint">자동차·투자는 대략 값이에요. 시세가 바뀌면 눌러서 고치면 돼요.</p></section>`;
+    </div></section>
+    <section class="block"><div class="g-head"><h2>자산</h2><button class="link" data-act="ed-new" data-t="assets">추가</button></div>
+      <div class="page asset-list">${assets.map(row).join('') || '<p class="empty">보증금, 예금, 투자, 자동차 같은 자산을 추가해 보세요.</p>'}</div></section>
+    <section class="block"><div class="g-head"><h2>부채</h2></div>
+      <div class="page asset-list">${debts.map(row).join('') || '<p class="empty">대출이 있으면 추가에서 종류를 "대출"로 골라요.</p>'}</div></section>
+    <p class="hint">자동차·투자는 대략 값이에요. 시세가 바뀌면 눌러서 고치면 돼요. 보이게는 두고 합계에서 빼고 싶은 항목은 "순자산 합계에 넣기"를 끄면 돼요.</p>`;
 }
 
 /* ===== 그래프 ===== */
