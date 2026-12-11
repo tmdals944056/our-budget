@@ -215,6 +215,31 @@ button{cursor:pointer;background:none;border:0}
 #toast{position:fixed;left:50%;bottom:calc(92px + env(safe-area-inset-bottom));transform:translate(-50%,12px);background:var(--ink);color:#fff;padding:10px 18px;border-radius:99px;font-size:14px;font-weight:620;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:30;max-width:90vw;text-align:center}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 
+/* 그래프 */
+.chart{padding:14px 14px 10px}
+.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.chart .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.chart-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:4px}
+.chart-head .big{font-size:24px;font-weight:800;letter-spacing:-.02em}
+.chart-head .lbl{font-size:12.5px;color:var(--muted)}
+.swipe{font-size:12px;color:var(--muted);margin-top:4px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);margin:4px 0 8px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.chart details{margin-top:8px}
+.chart summary{cursor:pointer;color:var(--green);font-weight:650;font-size:13px;padding:4px 0}
+.chart table{width:100%;border-collapse:collapse;margin-top:6px;font-size:12.5px}
+.chart th,.chart td{padding:5px 6px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap}
+.chart th:first-child,.chart td:first-child{text-align:left;white-space:normal}
+.chart th{color:var(--muted);font-weight:650}
+.lnk{stroke-opacity:.32;transition:stroke-opacity .12s}
+.lnk:hover{stroke-opacity:.6}
+#tip{position:fixed;left:0;top:0;z-index:40;pointer-events:none;background:var(--ink);color:#fff;font-size:12.5px;line-height:1.5;padding:7px 10px;border-radius:8px;max-width:260px;opacity:0;transition:opacity .12s;white-space:pre-line}
+#tip.show{opacity:1}
+@media (min-width:1024px){
+  .wrap.wide{max-width:1240px}
+  .home-grid{display:grid;grid-template-columns:minmax(0,560px) minmax(0,1fr);gap:32px;align-items:start}
+  .home-side>.block:first-child{margin-top:16px}
+}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media (min-width:600px){.tile{padding:20px 18px 14px}.t-num{font-size:26px}}
 </style>
@@ -223,6 +248,7 @@ button{cursor:pointer;background:none;border:0}
 <div id="app"><div class="center-msg">불러오는 중</div></div>
 <div id="sheet-root" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="tip" role="tooltip"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
@@ -276,7 +302,7 @@ function toast(m){ const t = $('#toast'); t.textContent = m; t.classList.add('sh
 const S = {
   session: null, view: 'boot', authMode: 'login', authNotice: '',
   member: null, household: null, members: [], accounts: [], categories: [], fixed: [],
-  tx: [], prevCardUse: {}, balances: {},
+  tx: [], prevCardUse: {}, balances: {}, trend: [],
   ym: todayStr().slice(0, 7), tab: 'home', filter: { type: '전체', who: '전체' },
   justStamped: new Set(), askResolve: null, lastFocus: null
 };
@@ -315,11 +341,13 @@ async function loadMonth(){
   const [start, end] = monthRange(S.ym);
   const [ps, pe] = monthRange(addMonth(S.ym, -1));
   const cardIds = S.accounts.filter(a => a.kind === '카드').map(a => a.id);
-  const [tx, prev, bal] = await Promise.all([
+  const [tx, prev, bal, trend] = await Promise.all([
     q(sb.from('transactions').select('*').gte('tx_date', start).lte('tx_date', end).order('tx_date', { ascending: false }).order('created_at', { ascending: false })),
     cardIds.length ? q(sb.from('transactions').select('amount,account_id').eq('type', '지출').in('account_id', cardIds).gte('tx_date', ps).lte('tx_date', pe)) : Promise.resolve([]),
     q(sb.rpc('account_balances')),
+    q(sb.rpc('monthly_summary', { p_from: monthRange(addMonth(S.ym, -5))[0], p_to: end })),
   ]);
+  S.trend = trend || [];
   S.tx = (tx || []).map(x => ({ ...x, amount: num(x.amount) }));
   S.prevCardUse = {};
   for (const x of prev || []) S.prevCardUse[x.account_id] = (S.prevCardUse[x.account_id] || 0) + num(x.amount);
@@ -457,7 +485,7 @@ function viewShell(){
         <button class="icon-btn" data-act="month" data-d="1" aria-label="다음 달">›</button></div>`;
   const body = { home: viewHome, list: viewList, fixed: viewFixed, settings: viewSettings }[S.tab]();
   const tab = (k, label) => `<button data-act="tab" data-tab="${k}" class="${S.tab === k ? 'on' : ''}" ${S.tab === k ? 'aria-current="page"' : ''}>${ICON[k === 'settings' ? 'set' : k]}${label}</button>`;
-  return `<div class="wrap">
+  return `<div class="wrap ${S.tab === 'home' ? 'wide' : ''}">
     <header class="top">${head}<span class="hh">${esc(S.household?.name)}</span></header>
     <main>${body}</main></div>
     <nav class="tabs" aria-label="메뉴"><div class="tabs-in">
@@ -479,7 +507,7 @@ function viewHome(){
       <span class="t-label">${label}</span>
       <span class="t-num">${o.text ?? won(value)}${o.text ? '' : '<small>원</small>'}</span>
       ${o.sub ? `<span class="t-sub">${o.sub}</span>` : ''}</button>`;
-  return `<section class="ledger" aria-label="${mLabel(S.ym)} 요약">
+  const main = `<section class="ledger" aria-label="${mLabel(S.ym)} 요약">
       ${tile('income', '수입', st.income, { sub: `${S.tx.filter(x => x.type === '수입').length}건` })}
       ${tile('expense', '지출', st.expense, { sub: st.expense ? `하루 평균 ${won(Math.round(st.expense / days))}원` : '' })}
       ${tile('saving', '저축·투자', st.saving, { sub: st.income > 0 ? `수입의 ${Math.round(st.saving / st.income * 100)}%` : '' })}
@@ -490,6 +518,7 @@ function viewHome(){
     <section class="block"><h2>분류별 지출</h2><div class="page">${catBars()}</div></section>
     <section class="block"><div class="g-head"><h2>최근 기록</h2>${S.tx.length > 6 ? '<button class="link" data-act="tab" data-tab="list">전체 보기</button>' : ''}</div>
       ${txPage(S.tx.slice(0, 6), '아직 기록이 없어요. 아래 + 버튼으로 첫 기록을 남겨 보세요.')}</section>`;
+  return `<div class="home-grid"><div class="home-main">${main}</div><aside class="home-side">${flowSection()}${trendSection()}</aside></div>`;
 }
 
 function viewList(){
@@ -510,6 +539,131 @@ function viewList(){
   }
   return `<div class="filters">${['전체', '지출', '수입', '이체'].map(v => chip('type', v)).join('')}<span class="sep"></span>${['전체', ...whoOptions()].map(v => chip('who', v)).join('')}</div>
     <div class="sum-line"><span>지출 <b>${won(out)}원</b></span><span>수입 <b>${won(inn)}원</b></span><span>${list.length}건</span></div>${html}`;
+}
+
+/* ===== 그래프 ===== */
+const C_IN = '#257de0', C_OUT = '#f47230', C_SAVE = '#00b894', C_ACC = '#5F6F6B', C_LINK = '#9AAAA5';
+function man(n){
+  n = Math.round(num(n)); const a = Math.abs(n), sg = n < 0 ? '-' : '';
+  if (a >= 1000000) return sg + Math.round(a / 10000).toLocaleString('ko-KR') + '만';
+  if (a >= 10000) return sg + (Math.round(a / 1000) / 10).toLocaleString('ko-KR') + '만';
+  return won(n);
+}
+function flowData(){
+  const nodes = new Map(), links = new Map();
+  const node = (key, label, kind) => { if (!nodes.has(key)) nodes.set(key, { key, label, kind, ins: [], outs: [], inV: 0, outV: 0 }); return nodes.get(key); };
+  const accNode = id => { const a = acc(id); return a ? node('a:' + id, a.name, SAVING_KINDS.has(a.kind) ? 'save' : 'acc') : null; };
+  const add = (s, t, v) => { if (!s || !t || s === t || !(v > 0)) return; const k = s.key + '>' + t.key; if (!links.has(k)) links.set(k, { s, t, v: 0 }); links.get(k).v += v; };
+  const catSum = new Map();
+  for (const x of S.tx) if (x.type === '지출') { const n = cat(x.category_id)?.name || '분류 없음'; catSum.set(n, (catSum.get(n) || 0) + x.amount); }
+  const top = new Set([...catSum.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(e => e[0]));
+  for (const x of S.tx) {
+    if (x.type === '수입') { const c = cat(x.category_id)?.name || '수입'; add(node(`i:${x.who}:${c}`, `${x.who} ${c}`, 'in'), accNode(x.account_id), x.amount); }
+    else if (x.type === '이체') add(accNode(x.account_id), accNode(x.to_account_id), x.amount);
+    else { const n = cat(x.category_id)?.name || '분류 없음', lbl = top.has(n) ? n : '기타 지출'; add(accNode(x.account_id) || node('a:none', '통장 미지정', 'acc'), node('o:' + lbl, lbl, 'out'), x.amount); }
+  }
+  // 순환 고리 끊기
+  const L = [...links.values()], adj = new Map(), state = new Map(), drop = new Set();
+  for (const l of L) { if (!adj.has(l.s.key)) adj.set(l.s.key, []); adj.get(l.s.key).push(l); }
+  const dfs = k => { state.set(k, 1); for (const l of adj.get(k) || []) { const st = state.get(l.t.key); if (st === 1) drop.add(l); else if (!st) dfs(l.t.key); } state.set(k, 2); };
+  for (const k of nodes.keys()) if (!state.get(k)) dfs(k);
+  const LK = L.filter(l => !drop.has(l));
+  for (const l of LK) { l.s.outs.push(l); l.t.ins.push(l); l.s.outV += l.v; l.t.inV += l.v; }
+  const N = [...nodes.values()].filter(n => n.ins.length || n.outs.length);
+  if (!LK.length) return null;
+  // 열 나누기: 가장 긴 경로, 끝 노드는 맨 오른쪽
+  const depth = new Map(), indeg = new Map(N.map(n => [n.key, n.ins.length])), queue = N.filter(n => !n.ins.length);
+  queue.forEach(n => depth.set(n.key, 0));
+  while (queue.length) { const n = queue.shift(); for (const l of n.outs) { depth.set(l.t.key, Math.max(depth.get(l.t.key) || 0, depth.get(n.key) + 1)); indeg.set(l.t.key, indeg.get(l.t.key) - 1); if (!indeg.get(l.t.key)) queue.push(l.t); } }
+  const maxD = Math.max(1, ...N.map(n => depth.get(n.key) || 0));
+  N.forEach(n => { n.col = n.outs.length ? (depth.get(n.key) || 0) : maxD; n.val = Math.max(n.inV, n.outV); });
+  // 수입이 아닌 출발점(카드 등)은 받는 쪽 바로 앞 열로 당겨서 선이 덜 꼬이게
+  N.filter(n => !n.ins.length && n.kind !== 'in').forEach(n => { n.col = Math.max(0, Math.min(...n.outs.map(l => l.t.col)) - 1); });
+  return { N, LK, maxD };
+}
+function flowSection(){
+  const d = flowData();
+  const legend = `<div class="legend"><span><i style="background:${C_IN}"></i>수입</span><span><i style="background:${C_ACC}"></i>통장·카드</span><span><i style="background:${C_SAVE}"></i>저축·투자</span><span><i style="background:${C_OUT}"></i>지출</span></div>`;
+  if (!d) return `<section class="block"><h2>${mLabel(S.ym)} 돈 흐름</h2><div class="page chart"><p class="empty">이번 달 기록이 쌓이면 월급이 어디로 가는지 여기 그려져요.</p></div></section>`;
+  const narrow = innerWidth < 700, { N, LK, maxD } = d, NW = 10, PAD = 16;
+  const W = narrow ? Math.max(innerWidth - 64, maxD * 160) : 640, scrolls = narrow && W > innerWidth - 64;
+  const cols = []; N.forEach(n => (cols[n.col] = cols[n.col] || []).push(n));
+  const maxCount = Math.max(...cols.map(c => c ? c.length : 0));
+  const H = Math.max(260, maxCount * 32 + 16);
+  const k = Math.min(...cols.filter(Boolean).map(c => (H - 16 - PAD * (c.length - 1)) / c.reduce((a, n) => a + n.val, 0)));
+  cols.forEach((c, i) => {
+    if (!c) return;
+    const rank = { in: 0, acc: 1, save: 2, out: 3 };
+    c.sort((a, b) => rank[a.kind] - rank[b.kind] || b.val - a.val);
+    const total = c.reduce((a, n) => a + Math.max(2, n.val * k), 0) + PAD * (c.length - 1);
+    let y = (H - total) / 2;
+    c.forEach(n => { n.x = i * (W - NW) / maxD; n.y = y; n.h = Math.max(2, n.val * k); y += n.h + PAD; });
+  });
+  N.forEach(n => {
+    let o = 0; n.outs.sort((a, b) => a.t.y - b.t.y).forEach(l => { l.sy = n.y + o; o += l.v * k; });
+    let i = 0; n.ins.sort((a, b) => a.s.y - b.s.y).forEach(l => { l.ty = n.y + i; i += l.v * k; });
+  });
+  const colorOf = n => n.kind === 'in' ? C_IN : n.kind === 'out' ? C_OUT : n.kind === 'save' ? C_SAVE : C_ACC;
+  const linkColor = l => l.t.kind === 'out' ? C_OUT : l.t.kind === 'save' ? C_SAVE : l.s.kind === 'in' ? C_IN : C_LINK;
+  const paths = LK.map(l => {
+    const w = Math.max(1, l.v * k), x0 = l.s.x + NW, x1 = l.t.x, y0 = l.sy + l.v * k / 2, y1 = l.ty + l.v * k / 2, xm = (x0 + x1) / 2;
+    return `<path class="lnk" d="M${x0},${y0}C${xm},${y0} ${xm},${y1} ${x1},${y1}" fill="none" stroke="${linkColor(l)}" stroke-width="${w.toFixed(1)}" data-tip="${esc(`${l.s.label} → ${l.t.label}\n${won(l.v)}원`)}"/>`;
+  }).join('');
+  const rects = N.map(n => {
+    const right = n.col < maxD, tx = right ? n.x + NW + 6 : n.x - 6, ty = n.y + n.h / 2 + 4;
+    const tip = esc(`${n.label}\n${n.inV ? `들어옴 ${won(n.inV)}원` : ''}${n.inV && n.outV ? '\n' : ''}${n.outV ? `나감 ${won(n.outV)}원` : ''}`);
+    return `<rect x="${n.x}" y="${n.y.toFixed(1)}" width="${NW}" height="${n.h.toFixed(1)}" rx="2" fill="${colorOf(n)}" data-tip="${tip}"/>
+      <text x="${tx}" y="${ty.toFixed(1)}" text-anchor="${right ? 'start' : 'end'}" font-size="11.5" fill="#1E2B2A" paint-order="stroke" stroke="#fff" stroke-width="3" stroke-linejoin="round" data-tip="${tip}">${esc(n.label)} <tspan fill="#5F6F6B">${man(n.val)}</tspan></text>`;
+  }).join('');
+  const rows = [...LK].sort((a, b) => b.v - a.v).map(l => `<tr><td>${esc(l.s.label)} → ${esc(l.t.label)}</td><td>${won(l.v)}</td></tr>`).join('');
+  return `<section class="block"><h2>${mLabel(S.ym)} 돈 흐름</h2><div class="page chart">
+    <div class="chart-head"><span class="lbl">이번 달 기록 기준, 선 굵기가 금액이에요</span></div>${legend}
+    <div class="scroll"><svg viewBox="-4 -4 ${W + 8} ${H + 8}" ${narrow ? `style="width:${W + 8}px"` : ''} role="img" aria-label="${mLabel(S.ym)} 돈 흐름도">${paths}${rects}</svg></div>${scrolls ? '<p class="swipe">옆으로 밀면 나머지가 보여요</p>' : ''}
+    <details><summary>표로 보기</summary><table><thead><tr><th>흐름</th><th>금액(원)</th></tr></thead><tbody>${rows}</tbody></table></details>
+  </div></section>`;
+}
+function trendSection(){
+  const months = []; for (let i = 5; i >= 0; i--) months.push(addMonth(S.ym, -i));
+  const by = new Map((S.trend || []).map(r => [r.ym, r]));
+  const rows = months.map(m => { const r = by.get(m) || {}; return { m, income: num(r.income), expense: num(r.expense), saving: num(r.saving) }; });
+  const totI = rows.reduce((a, r) => a + r.income, 0), totS = rows.reduce((a, r) => a + r.saving, 0);
+  const rate = totI ? Math.round(totS / totI * 100) : null;
+  const S3 = [['income', '수입', C_IN], ['expense', '지출', C_OUT], ['saving', '저축·투자', C_SAVE]];
+  const legend = `<div class="legend">${S3.map(([, l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('')}</div>`;
+  const head = `<div class="chart-head"><span class="big">${rate === null ? '-' : rate + '%'}</span><span class="lbl">최근 6개월 저축률 (저축·투자 ÷ 수입)</span></div>`;
+  if (!rows.some(r => r.income || r.expense || r.saving))
+    return `<section class="block"><h2>최근 6개월</h2><div class="page chart">${head}<p class="empty">기록이 쌓이면 달마다 수입, 지출, 저축·투자가 막대로 보여요.</p></div></section>`;
+  const W = innerWidth < 700 ? Math.max(300, innerWidth - 64) : 640, H = 240, m = { l: 46, r: 6, t: 10, b: 26 };
+  const vals = rows.flatMap(r => [r.income, r.expense, r.saving]);
+  const maxV = Math.max(1, ...vals), minV = Math.min(0, ...vals);
+  const raw = (maxV - minV) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(x => x * mag).find(s => s >= raw);
+  const top = Math.ceil(maxV / step) * step, bot = Math.floor(minV / step) * step;
+  const y = v => m.t + (top - v) / (top - bot) * (H - m.t - m.b);
+  const gw = (W - m.l - m.r) / rows.length, bw = Math.min(24, (gw * 0.72 - 4) / 3);
+  const bar = (x, v, c) => {
+    if (!v) return '';
+    const y0 = y(0), y1 = y(v), h = Math.abs(y0 - y1), r = Math.min(4, h, bw / 2);
+    const d = v > 0
+      ? `M${x},${y0}V${y1 + r}Q${x},${y1} ${x + r},${y1}H${x + bw - r}Q${x + bw},${y1} ${x + bw},${y1 + r}V${y0}Z`
+      : `M${x},${y0}V${y1 - r}Q${x},${y1} ${x + r},${y1}H${x + bw - r}Q${x + bw},${y1} ${x + bw},${y1 - r}V${y0}Z`;
+    return `<path d="${d}" fill="${c}"/>`;
+  };
+  let grid = '';
+  for (let t = bot; t <= top + step / 2; t += step) grid += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(t)}" y2="${y(t)}" stroke="${t === 0 ? '#C5D0CB' : '#E7EDEA'}"/><text x="${m.l - 6}" y="${y(t) + 4}" text-anchor="end" font-size="11" fill="#5F6F6B">${t ? man(t) : '0'}</text>`;
+  const groups = rows.map((r, i) => {
+    const gx = m.l + i * gw, x0 = gx + (gw - (3 * bw + 4)) / 2;
+    const rr = r.income ? Math.round(r.saving / r.income * 100) + '%' : '-';
+    const tip = esc(`${r.m.slice(0, 4)}년 ${mLabel(r.m)}\n수입 ${won(r.income)}원\n지출 ${won(r.expense)}원\n저축·투자 ${won(r.saving)}원\n저축률 ${rr}`);
+    return S3.map(([key, , c], j) => bar(x0 + j * (bw + 2), r[key], c)).join('') +
+      `<text x="${gx + gw / 2}" y="${H - 8}" text-anchor="middle" font-size="11.5" fill="${r.m === S.ym ? '#1E2B2A' : '#5F6F6B'}" font-weight="${r.m === S.ym ? 700 : 500}">${mLabel(r.m)}</text>` +
+      `<rect x="${gx}" y="${m.t}" width="${gw}" height="${H - m.t}" fill="transparent" data-tip="${tip}"/>`;
+  }).join('');
+  const table = rows.map(r => `<tr><td>${r.m.slice(0, 4)}.${r.m.slice(5)}</td><td>${won(r.income)}</td><td>${won(r.expense)}</td><td>${won(r.saving)}</td><td>${r.income ? Math.round(r.saving / r.income * 100) + '%' : '-'}</td></tr>`).join('');
+  return `<section class="block"><h2>최근 6개월</h2><div class="page chart">${head}${legend}
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="최근 6개월 수입, 지출, 저축·투자 막대그래프">${grid}${groups}</svg>
+    <details><summary>표로 보기</summary><table><thead><tr><th>월</th><th>수입</th><th>지출</th><th>저축·투자</th><th>저축률</th></tr></thead><tbody>${table}</tbody></table></details>
+  </div></section>`;
 }
 
 function suggestAmount(f){
@@ -924,6 +1078,19 @@ document.addEventListener('input', e => {
     el.value = (neg ? '-' : '') + (d ? Number(d).toLocaleString('ko-KR') : '');
   }
 });
+function showTip(e){
+  const t = $('#tip'), el = e.target.closest ? e.target.closest('[data-tip]') : null;
+  if (!el) { t.classList.remove('show'); return; }
+  t.textContent = el.getAttribute('data-tip');
+  t.classList.add('show');
+  const x = Math.min(e.clientX + 14, innerWidth - t.offsetWidth - 8), y = Math.min(e.clientY + 14, innerHeight - t.offsetHeight - 8);
+  t.style.transform = `translate(${Math.max(8, x)}px, ${Math.max(8, y)}px)`;
+}
+document.addEventListener('pointermove', showTip);
+document.addEventListener('pointerdown', showTip);
+addEventListener('scroll', () => $('#tip').classList.remove('show'), { passive: true });
+let resizeT;
+addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (S.view === 'app' && S.tab === 'home' && $('#sheet-root').hidden) render(); }, 200); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet-root').hidden) closeSheet(); });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && S.view === 'app' && $('#sheet-root').hidden) refresh();
