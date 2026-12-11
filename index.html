@@ -215,6 +215,14 @@ button{cursor:pointer;background:none;border:0}
 #toast{position:fixed;left:50%;bottom:calc(92px + env(safe-area-inset-bottom));transform:translate(-50%,12px);background:var(--ink);color:#fff;padding:10px 18px;border-radius:99px;font-size:14px;font-weight:620;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:30;max-width:90vw;text-align:center}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 
+/* 자산 */
+.asset-sum{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin:2px 0 6px}
+.asset-sum b{color:var(--ink);font-weight:720}
+.asset-list{margin:8px -14px 0;border-top:1px solid var(--rule)}
+.asset-list .sub-h{display:flex;justify-content:space-between}
+.asset-list .srow .meta{display:block;font-size:12px;color:var(--muted);font-weight:500;white-space:normal}
+.asset-list .srow .r small{display:block;text-align:right;font-size:11.5px;color:var(--muted);font-weight:500}
+.neg-ink{color:var(--stamp)}
 /* 그래프 */
 .chart{padding:14px 14px 10px}
 .chart svg{display:block;width:100%;height:auto;overflow:visible}
@@ -302,7 +310,7 @@ function toast(m){ const t = $('#toast'); t.textContent = m; t.classList.add('sh
 const S = {
   session: null, view: 'boot', authMode: 'login', authNotice: '',
   member: null, household: null, members: [], accounts: [], categories: [], fixed: [],
-  tx: [], prevCardUse: {}, balances: {}, trend: [],
+  tx: [], prevCardUse: {}, balances: {}, trend: [], assets: [],
   ym: todayStr().slice(0, 7), tab: 'home', filter: { type: '전체', who: '전체' },
   justStamped: new Set(), askResolve: null, lastFocus: null
 };
@@ -328,14 +336,15 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { pe
 async function q(p){ const { data, error } = await p; if (error) throw error; return data; }
 
 async function loadBase(){
-  const [hh, members, accounts, categories, fixed] = await Promise.all([
+  const [hh, members, accounts, categories, fixed, assets] = await Promise.all([
     q(sb.from('households').select('*').maybeSingle()),
     q(sb.from('members').select('*').order('created_at')),
     q(sb.from('accounts').select('*').order('sort').order('created_at')),
     q(sb.from('categories').select('*').order('sort').order('name')),
     q(sb.from('fixed_items').select('*').order('sort').order('created_at')),
+    q(sb.from('assets').select('*').order('sort').order('name')),
   ]);
-  Object.assign(S, { household: hh, members, accounts, categories, fixed });
+  Object.assign(S, { household: hh, members, accounts, categories, fixed, assets: (assets || []).map(a => ({ ...a, amount: num(a.amount) })) });
 }
 async function loadMonth(){
   const [start, end] = monthRange(S.ym);
@@ -518,7 +527,7 @@ function viewHome(){
     <section class="block"><h2>분류별 지출</h2><div class="page">${catBars()}</div></section>
     <section class="block"><div class="g-head"><h2>최근 기록</h2>${S.tx.length > 6 ? '<button class="link" data-act="tab" data-tab="list">전체 보기</button>' : ''}</div>
       ${txPage(S.tx.slice(0, 6), '아직 기록이 없어요. 아래 + 버튼으로 첫 기록을 남겨 보세요.')}</section>`;
-  return `<div class="home-grid"><div class="home-main">${main}</div><aside class="home-side">${flowSection()}${trendSection()}</aside></div>`;
+  return `<div class="home-grid"><div class="home-main">${main}</div><aside class="home-side">${assetSection()}${flowSection()}${trendSection()}</aside></div>`;
 }
 
 function viewList(){
@@ -541,10 +550,41 @@ function viewList(){
     <div class="sum-line"><span>지출 <b>${won(out)}원</b></span><span>수입 <b>${won(inn)}원</b></span><span>${list.length}건</span></div>${html}`;
 }
 
+/* ===== 자산 ===== */
+const DEBT_KINDS = new Set(['대출', '기타부채']);
+function assetSection(){
+  const live = S.assets.filter(a => a.active);
+  const assets = S.assets.filter(a => !DEBT_KINDS.has(a.kind)), debts = S.assets.filter(a => DEBT_KINDS.has(a.kind));
+  const totA = live.filter(a => !DEBT_KINDS.has(a.kind)).reduce((t, a) => t + a.amount, 0);
+  const totD = live.filter(a => DEBT_KINDS.has(a.kind)).reduce((t, a) => t + a.amount, 0);
+  const net = totA - totD;
+  const last = S.assets.reduce((m, a) => a.updated_at > m ? a.updated_at : m, '');
+  const row = a => {
+    const share = !DEBT_KINDS.has(a.kind) && a.active && totA ? Math.round(a.amount / totA * 100) + '%' : '';
+    const sub = [a.kind, a.owner, a.rate ? `금리 ${a.rate}%` : '', a.active ? '' : '합계 제외'].filter(Boolean).join(', ');
+    return `<button class="srow ${a.active ? '' : 'off'}" data-act="ed-open" data-t="assets" data-id="${a.id}">
+      <span><span class="nm">${esc(a.name)}</span><span class="meta">${esc(sub)}${a.memo ? `<br>${esc(a.memo)}` : ''}</span></span>
+      <span class="r ${DEBT_KINDS.has(a.kind) ? 'neg-ink' : ''}">${DEBT_KINDS.has(a.kind) ? '−' : ''}${man(a.amount)}${share ? `<small>${share}</small>` : ''}</span></button>`;
+  };
+  const body = S.assets.length
+    ? `<div class="asset-list">
+        <div class="sub-h"><span>자산</span><span>${won(totA)}원</span></div>${assets.map(row).join('') || '<p class="empty">자산 항목이 없어요.</p>'}
+        <div class="sub-h"><span>부채</span><span>${won(totD)}원</span></div>${debts.map(row).join('') || '<p class="empty">부채 항목이 없어요.</p>'}
+      </div>`
+    : '<p class="empty">보증금, 투자, 자동차, 대출을 추가하면 순자산이 계산돼요.</p>';
+  return `<section class="block"><div class="g-head"><h2>우리 자산</h2><button class="link" data-act="ed-new" data-t="assets">추가</button></div>
+    <div class="page chart">
+      <div class="chart-head"><span class="big ${net < 0 ? 'neg-ink' : ''}">${won(net)}원</span><span class="lbl">순자산 (자산 − 부채)</span></div>
+      <div class="asset-sum"><span>자산 <b>${man(totA)}</b></span><span>부채 <b>${man(totD)}</b></span>${last ? `<span>마지막 수정 ${Number(last.slice(5, 7))}.${Number(last.slice(8, 10))}</span>` : ''}</div>
+      ${body}
+    </div><p class="hint">자동차·투자는 대략 값이에요. 시세가 바뀌면 눌러서 고치면 돼요.</p></section>`;
+}
+
 /* ===== 그래프 ===== */
 const C_IN = '#257de0', C_OUT = '#f47230', C_SAVE = '#00b894', C_ACC = '#5F6F6B', C_LINK = '#9AAAA5';
 function man(n){
   n = Math.round(num(n)); const a = Math.abs(n), sg = n < 0 ? '-' : '';
+  if (a >= 100000000) { const eok = Math.floor(a / 100000000), rest = Math.round((a % 100000000) / 10000); return sg + eok + '억' + (rest ? ' ' + rest.toLocaleString('ko-KR') + '만' : ''); }
   if (a >= 1000000) return sg + Math.round(a / 10000).toLocaleString('ko-KR') + '만';
   if (a >= 10000) return sg + (Math.round(a / 1000) / 10).toLocaleString('ko-KR') + '만';
   return won(n);
@@ -941,6 +981,16 @@ function specFor(t){
     { k: 'sort', label: '정렬 순서', type: 'number' },
     { k: 'active', label: '입력 화면에 보이기', type: 'toggle' },
   ];
+  if (t === 'assets') return [
+    { k: 'kind', label: '종류', type: 'select', opts: ['현금·예금', '보증금', '투자', '자동차', '기타자산', '대출', '기타부채'].map(v => [v, v]), hint: '대출·기타부채는 순자산에서 빼요.' },
+    { k: 'name', label: '이름', type: 'text', req: true },
+    { k: 'owner', label: '주인', type: 'select', opts: who },
+    { k: 'amount', label: '금액 (지금 가치, 대출은 남은 원금)', type: 'money' },
+    { k: 'rate', label: '금리 % (대출일 때)', type: 'number' },
+    { k: 'memo', label: '메모', type: 'text' },
+    { k: 'sort', label: '정렬 순서', type: 'number' },
+    { k: 'active', label: '순자산 합계에 넣기', type: 'toggle' },
+  ];
   const groups = [...new Set(S.fixed.map(f => f.group_name))];
   return [
     { k: 'group_name', label: '묶음', type: 'text', req: true, list: groups, hint: '같은 묶음끼리 고정 탭에 모여 보여요.' },
@@ -962,6 +1012,7 @@ function defaultsFor(t){
   const next = list => (list.reduce((m, x) => Math.max(m, x.sort || 0), 0) + 10);
   if (t === 'accounts') return { kind: '기타', owner: me, opening_balance: 0, sort: next(S.accounts), active: true };
   if (t === 'categories') return { type: '지출', sort: next(S.categories), active: true };
+  if (t === 'assets') return { kind: '현금·예금', owner: '공동', amount: 0, sort: next(S.assets), active: true };
   return { group_name: '말일 분배', type: '이체', who: me, sort: next(S.fixed), active: true };
 }
 function renderField(f, v){
@@ -973,7 +1024,7 @@ function renderField(f, v){
     return `<label class="fld"><span>${esc(f.label)}</span><select name="${f.k}">${extra}${f.opts.map(([val, l]) => `<option value="${esc(val)}" ${val === (v ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>${hint}</label>`;
   }
   if (f.type === 'money') return `<label class="fld"><span>${esc(f.label)}</span><input name="${f.k}" inputmode="${f.signed ? 'text' : 'numeric'}" autocomplete="off" data-money ${f.signed ? 'data-signed="1"' : ''} value="${v === null || v === undefined || v === '' ? '' : won(v)}">${hint}</label>`;
-  if (f.type === 'number') return `<label class="fld"><span>${esc(f.label)}</span><input name="${f.k}" type="number" inputmode="numeric" value="${v ?? ''}">${hint}</label>`;
+  if (f.type === 'number') return `<label class="fld"><span>${esc(f.label)}</span><input name="${f.k}" type="number" step="any" inputmode="decimal" value="${v ?? ''}">${hint}</label>`;
   const listId = f.list ? `dl-${f.k}` : '';
   return `<label class="fld"><span>${esc(f.label)}</span><input name="${f.k}" value="${esc(v ?? '')}" ${listId ? `list="${listId}"` : ''} ${f.k === 'icon' ? 'maxlength="4"' : ''}>${hint}</label>` +
     (f.list ? `<datalist id="${listId}">${f.list.map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : '');
@@ -991,7 +1042,7 @@ function readForm(spec, form){
   }
   return o;
 }
-const TITLES = { accounts: '통장·카드', categories: '분류', fixed_items: '고정 항목' };
+const TITLES = { accounts: '통장·카드', categories: '분류', fixed_items: '고정 항목', assets: '자산' };
 function openEditor(t, row){
   ED = { t, id: row?.id || null };
   const spec = specFor(t), vals = row || defaultsFor(t);
@@ -1014,6 +1065,7 @@ async function saveEditor(form){
     o.who = o.who || '공동';
   }
   if (ED.t === 'categories' && o.monthly_budget !== null && o.monthly_budget <= 0) o.monthly_budget = null;
+  if (ED.t === 'assets') { o.amount = Math.abs(o.amount || 0); o.owner = o.owner || '공동'; }
   const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
   try {
     if (ED.id) await q(sb.from(ED.t).update(o).eq('id', ED.id));
@@ -1026,7 +1078,8 @@ async function deleteEditor(){
   const warn = {
     accounts: '이 통장을 지우면, 이 통장으로 남긴 기록에서 통장 정보가 비어요. 안 쓰는 통장이면 지우지 말고 "목록에 보이기"를 끄는 걸 권해요.\n\n그래도 지울까요?',
     categories: '이 분류를 지우면, 이 분류로 남긴 기록은 "분류 없음"이 돼요. 안 쓰는 분류면 "입력 화면에 보이기"를 끄는 걸 권해요.\n\n그래도 지울까요?',
-    fixed_items: '이 고정 항목을 지울까요? 이미 남긴 기록은 그대로 있어요.'
+    fixed_items: '이 고정 항목을 지울까요? 이미 남긴 기록은 그대로 있어요.',
+    assets: '이 자산 항목을 지울까요? 합계에서만 빼고 싶으면 "순자산 합계에 넣기"를 끄면 돼요.'
   }[ED.t];
   if (!confirm(warn)) return;
   try { await q(sb.from(ED.t).delete().eq('id', ED.id)); } catch (e) { $('#ed-err').textContent = errMsg(e); return; }
@@ -1197,7 +1250,7 @@ document.addEventListener('click', async e => {
       }
       case 'ed-new': openEditor(el.dataset.t, null); break;
       case 'ed-open': {
-        const list = { accounts: S.accounts, categories: S.categories, fixed_items: S.fixed }[el.dataset.t];
+        const list = { accounts: S.accounts, categories: S.categories, fixed_items: S.fixed, assets: S.assets }[el.dataset.t];
         const row = list.find(x => x.id === id); if (row) openEditor(el.dataset.t, row); break;
       }
       case 'ed-del': await deleteEditor(); break;
