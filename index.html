@@ -1094,7 +1094,8 @@ function viewSettings(){
       <button class="add-row" data-act="item-add" data-grp="${esc(gr.k)}">+ 항목 추가</button></div>`;
   };
   const me = S.member, hh = S.household;
-  const tabs = [['basic', '기본 정보'], ['fixed', '고정 지출'], ['auto', '자동 이체'], ['assets', '자산 목록'], ['account', '가계부 · 계정']];
+  const tabs = [['basic', '기본 정보'], ['fixed', '고정 지출 · 자동 이체'], ['assets', '자산 목록'], ['account', '가계부 · 계정']];
+  if (S.setTab === 'auto') S.setTab = 'fixed';
   const tab = tabs.some(t => t[0] === S.setTab) ? S.setTab : 'basic';
   let body = '';
   if (tab === 'basic') body = `
@@ -1121,8 +1122,9 @@ function viewSettings(){
           <tr><td class="lbl">총부채</td><td>${money('prev_debt', g.prev_debt, 'goal')}</td></tr>
         </tbody></table><p class="cdesc">※ 총자산: 부동산·예금·주식 등 모든 자산의 합계 · 금융자산: 현금·저축·투자·연금 합계 (부동산 제외) · 총부채: 대출 합계</p></div>
     </div>`;
-  else if (tab === 'fixed') body = viewFixedExpenses();
-  else if (tab === 'auto') body = viewAutoTransfers();
+  else if (tab === 'fixed') body = `<section class="sec" style="margin-top:22px"><h2>📌 고정 지출</h2>${viewFixedExpenses()}</section>
+    <section class="sec"><h2>🔁 자동 이체</h2>${viewAutoTransfers()}</section>
+    <p class="hint" style="margin-top:22px">예전에 만든 통장 이동 목록(월급 분배·카드값 이체)은 <button class="link" data-act="tab" data-tab="fixed">여기</button>에 있어요.</p>`;
   else if (tab === 'assets') body = `<p class="cap" style="margin-top:16px">자산현황 표에 나오는 항목이에요. ✅ 같은 이름은 쓸 수 없어요. 항목을 지우면 그 항목의 월말 잔액 기록도 같이 지워져요.</p>
       <div class="agroups">${GRP.map(groupCard).join('')}</div>`;
   else body = `
@@ -1162,7 +1164,7 @@ function viewAutoTransfers(){
       <span><b style="font-weight:700">${esc(f.name)}</b>${monthlyStatus(f, 'auto_transfer_id')}
         <span class="sub" style="display:block;font-size:12px;color:var(--mid)">${esc(itemName(f.from_item_id) || '보내는 곳 미정')} → ${esc(itemName(f.to_item_id) || '?')} · 매월 ${dayTag(f.day_of_month) || '1일'} · ${esc(f.who)}${f.memo ? ' · ' + esc(f.memo) : ''}</span></span>
       <span class="num" style="font-weight:750">${won(f.amount)}</span></button>`).join('');
-  return `<p class="cap" style="margin-top:16px">주택청약·적금처럼 매달 우리 자산으로 옮기는 돈이에요. 지출이 아니라 '이체'로 거래내역에 들어가고, 받는 항목의 자산현황 잔액에 자동으로 더해져요.</p>
+  return `<p class="cap">주택청약·적금처럼 매달 우리 자산으로 옮기는 돈이에요. 지출이 아니라 '이체'로 거래내역에 들어가고, 받는 항목의 자산현황 잔액에 자동으로 더해져요.</p>
     <div class="imp-sum" style="margin-top:12px"><span>매월 자동 이체 합계 <b>${won(total)}원</b></span><span>사용 중 ${on.length}개</span></div>
     <div class="page" style="margin-top:0">${rows || '<p class="hint" style="padding:14px">아직 없어요. 아래 버튼으로 추가하세요.</p>'}</div>
     <div style="margin-top:10px"><button class="btn primary sm" data-act="ed-new" data-t="auto_transfers">+ 자동 이체 추가</button></div>
@@ -1178,12 +1180,11 @@ function viewFixedExpenses(){
       <span><b style="font-weight:700">${esc(f.name)}</b>${status(f)}
         <span class="sub" style="display:block;font-size:12px;color:var(--mid)">${esc(cat(f.category_id)?.name || '카테고리 없음')} · 매월 ${dayTag(f.day_of_month) || '1일'} · ${esc(f.who)}${f.pay_method ? ' · ' + esc(f.pay_method) : ''}${f.memo ? ' · ' + esc(f.memo) : ''}</span></span>
       <span class="num" style="font-weight:750">${won(f.amount)}</span></button>`).join('');
-  return `<p class="cap" style="margin-top:16px">매달 나가는 고정 지출이에요. 그달 가계부를 처음 열 때 그달 거래내역에 거래성격 '정기'로 자동으로 들어가요.</p>
+  return `<p class="cap">매달 나가는 고정 지출이에요. 그달 가계부를 처음 열 때 그달 거래내역에 거래성격 '정기'로 자동으로 들어가요.</p>
     <div class="imp-sum" style="margin-top:12px"><span>매월 고정 지출 합계 <b>${won(total)}원</b></span><span>사용 중 ${on.length}개</span></div>
     <div class="page" style="margin-top:0">${rows || '<p class="hint" style="padding:14px">아직 없어요. 아래 버튼으로 추가하세요.</p>'}</div>
     <div style="margin-top:10px"><button class="btn primary sm" data-act="ed-new" data-t="fixed_expenses">+ 고정 지출 추가</button></div>
-    <p class="foot">※ 거래내역에서 지우면 그달만 빠지고, 다음 달부터는 계속 들어가요.<br>※ 금액을 바꾸면 다음 달부터 바뀐 금액으로 들어가요. 이번 달 것도 바꿀지 저장할 때 물어봐요.<br>※ 카드로 결제되는 고정비(관리비·핸드폰·구독 등)는 카드 명세서로 들어오니 넣지 않아도 돼요. 넣어 두면 명세서 불러올 때 같은 달·같은 금액은 자동으로 빼요.<br>※ 적금·청약·통장끼리 옮기는 돈은 지출이 아니라서 넣지 않아요.</p>
-    <p class="hint">예전에 만든 통장 이동 목록(월급 분배·카드값 이체)은 <button class="link" data-act="tab" data-tab="fixed">여기</button>에 있어요.</p>`;
+    <p class="foot">※ 거래내역에서 지우면 그달만 빠지고, 다음 달부터는 계속 들어가요.<br>※ 금액을 바꾸면 다음 달부터 바뀐 금액으로 들어가요. 이번 달 것도 바꿀지 저장할 때 물어봐요.<br>※ 카드로 결제되는 고정비(관리비·핸드폰·구독 등)는 카드 명세서로 들어오니 넣지 않아도 돼요. 넣어 두면 명세서 불러올 때 같은 달·같은 금액은 자동으로 빼요.<br>※ 적금·청약·통장끼리 옮기는 돈은 지출이 아니라서 넣지 않아요.</p>`;
 }
 
 /* ===== 📌 고정 항목 (예전 기능 유지) ===== */
