@@ -132,14 +132,17 @@ button{cursor:pointer;background:none;border:0}
 @media (max-width:480px){.sum.shb th,.sum.shb td{padding:7px 4px;font-size:12px}.sum.shb tbody th{width:auto;white-space:normal;word-break:keep-all}.sum.shb td.rt{min-width:52px}}
 .tx-top>div{min-width:0}
 .sum.ppl thead th,.sum.ppl td{width:18.5%} .sum.ppl tbody th,.sum.ppl thead th:first-child{width:26%}
-@media (max-width:480px){.sum.ppl th,.sum.ppl td{padding:7px 4px;font-size:12px}.sum.ppl tbody th,.sum.ppl thead th:first-child{min-width:0;width:64px}.sum.ppl tbody th{white-space:normal;word-break:keep-all;line-height:1.25}.sum.ppl td,.sum.ppl thead th{width:auto}.sum .t-nat th,.sum .t-tr th{padding-left:10px}}
+@media (max-width:480px){.sum.ppl th,.sum.ppl td{padding:7px 4px;font-size:12px}.sum.ppl tbody th,.sum.ppl thead th:first-child{min-width:0;width:64px}.sum.ppl tbody th{white-space:normal;word-break:keep-all;line-height:1.25}.sum.ppl td,.sum.ppl thead th{width:auto}.sum .t-nat th{padding-left:10px}}
 .sum th{text-align:left;font-weight:750;font-size:13px;width:52%}
 .sum tr:first-child>*{border-top:2px solid var(--mid)}
 .sum tr:last-child>*{border-bottom:2px solid var(--mid)}
 .sum .t-in th{background:#FAEEFE} .sum .t-out th{background:#D2EAFB} .sum .t-nat th{background:#E8F2F9;padding-left:20px;font-weight:600}
 .sum .t-sv th{background:var(--y-h)}
-.sum .t-tr th{background:#E8F2F9;padding-left:20px;font-weight:600}
-.sum .t-left th{background:#D4F0E0;font-weight:800} .sum .t-left td{font-weight:800}
+.sum .t-tr th{background:#FDE9D2;font-weight:750;color:#7A4A12}
+.sum .t-tr td{background:#FFF6EC}
+.sum .t-tr>*{border-top:2px solid var(--mid)}
+.sum .t-left th{background:#D4F0E0;font-weight:800}
+.sum .t-tr th small{display:block;font-size:10.5px;font-weight:600;color:#9A6B33} .sum .t-left td{font-weight:800}
 .sum .u1 th{background:#B6D7A8} .sum .u2 th{background:#FFD966} .sum .t-fx th{background:#E8F2F9}
 .fx-tag{display:inline-block;margin-left:6px;padding:0 5px;font-size:10.5px;font-weight:750;color:var(--b-ink);background:var(--b-h);border-radius:3px;vertical-align:1px}
 .sum .gap td,.sum .gap th{border:0;background:#fff;padding:4px}
@@ -1010,7 +1013,7 @@ function viewTx(){
       ${line('t-nat', '고정비', r => r.fixed)}
       ${line('t-nat', '신용카드', r => r.card)}
       ${all.other ? line('t-nat', '기타 지출', r => r.other) : ''}
-      ${line('t-tr', '자동 이체', r => r.transfer)}
+      ${line('t-tr', '자동 이체 <small>(지출 아님)</small>', r => r.transfer)}
       ${line('t-left', '사용 가능 잔액', r => r.left, true)}
     </tbody></table></div>
     <p class="foot">※ 사람별 칸은 거래를 입력할 때 고른 사용자 기준이에요. 신용카드는 설정 &gt; 기본 정보 ③에서 신용카드로 체크한 결제수단이에요.<br>※ 생활비·계절비 통장에서 나간 돈은 이 표에 넣지 않고 아래 공용 통장 표에 따로 있어요. 이 표에는 그 통장으로 보낸 자동 이체로 잡혀요.<br>※ 사용 가능 잔액 = 수입 − 지출 − 자동 이체</p>`;
@@ -1102,7 +1105,7 @@ function viewYear(){
         <div class="chart-card"><h3>월별 고정비 · 생활비 · 계절비 지출</h3>${legend(natSeries)}${chartB}</div>
       </div></section>
     <section class="sec"><h2>📋 월별 현금흐름 상세</h2><p class="cap">거래내역 입력을 기준으로 자동 집계되며, 아직 입력하지 않은 달은 빈칸으로 표시돼요. 달을 누르면 그달 거래내역으로 가요.</p>
-      <div class="tbl-wrap"><table class="tbl stick"><thead><tr>${th('월', 'var(--head)', 'inherit')}${th('수입', 'var(--b-h)', 'var(--b-ink)')}${th('고정비', 'var(--r-b)', 'var(--r-ink)')}${th('생활비', 'var(--r-b)', 'var(--r-ink)')}${th('계절비', 'var(--r-b)', 'var(--r-ink)')}${th('총지출', 'var(--r-h)', 'var(--r-ink)')}${th('잉여금', 'var(--g-th)', 'var(--g-ink)')}${th('잉여율', 'var(--g-th)', 'var(--g-ink)')}${th('저축 이체', '#E8F2F9', 'var(--b-ink)')}${th('공용 통장 적립', '#FFF4D6', '#7A5A00')}${th('사용 가능 잔액', '#D4F0E0', '#1F6B45')}</tr></thead>
+      <div class="tbl-wrap"><table class="tbl stick"><thead><tr>${th('월', 'var(--head)', 'inherit')}${th('수입', 'var(--b-h)', 'var(--b-ink)')}${th('고정비', 'var(--r-b)', 'var(--r-ink)')}${th('생활비', 'var(--r-b)', 'var(--r-ink)')}${th('계절비', 'var(--r-b)', 'var(--r-ink)')}${th('총지출', 'var(--r-h)', 'var(--r-ink)')}${th('잉여금', 'var(--g-th)', 'var(--g-ink)')}${th('잉여율', 'var(--g-th)', 'var(--g-ink)')}${th('저축 이체', '#FDE9D2', '#7A4A12')}${th('공용 통장 적립', '#FFF4D6', '#7A5A00')}${th('사용 가능 잔액', '#D4F0E0', '#1F6B45')}</tr></thead>
       <tbody>${body}${totRow}</tbody></table></div>
       <p class="foot">※ 잉여금 = 수입 − 총지출, 잉여율 = 잉여금 ÷ 수입.<br>※ 저축 이체 = 청약·적금·투자처럼 공용 통장이 아닌 곳으로 보낸 자동 이체. 공용 통장 적립 = 생활비·계절비 통장으로 보낸 돈 − 그 통장에서 쓴 돈(그달 남은 한도).<br>※ 사용 가능 잔액 = 잉여금 − 저축 이체 − 공용 통장 적립 (거래내역 표의 사용 가능 잔액과 같은 값).</p></section>`;
 }
