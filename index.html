@@ -571,12 +571,13 @@ async function loadYear(){
   const [tx, vals, trs, goals] = await Promise.all([
     fetchAll(() => sb.from('transactions').select('*').gte('tx_date', `${y}-01-01`).lte('tx_date', `${y}-12-31`).order('tx_date').order('created_at')),
     fetchAll(() => sb.from('asset_values').select('item_id,ym,amount').order('ym')),
-    fetchAll(() => sb.from('transactions').select('tx_date,amount,from_item_id,to_item_id').eq('type', '이체').order('tx_date')),
+    fetchAll(() => sb.from('transactions').select('tx_date,type,amount,from_item_id,to_item_id').in('type', ['이체', '수입']).order('tx_date')),
     q(sb.from('year_goals').select('*').eq('year', y).maybeSingle()),
   ]);
   S.ytx = (tx || []).map(x => ({ ...x, amount: num(x.amount) }));
   S.allVals = new Map((vals || []).map(v => [`${v.item_id}|${v.ym.slice(0, 7)}`, num(v.amount)]));
-  S.itemTr = (trs || []).filter(t => t.from_item_id || t.to_item_id).map(t => ({ ym: t.tx_date.slice(0, 7), amount: num(t.amount), from: t.from_item_id, to: t.to_item_id }));
+  // 통장에 들어오고 나간 돈: 자동 이체(보내는 곳 → 받는 곳)와 수입(들어온 통장)
+  S.itemTr = (trs || []).filter(t => t.from_item_id || t.to_item_id).map(t => ({ ym: t.tx_date.slice(0, 7), amount: num(t.amount), from: t.type === '이체' ? t.from_item_id : null, to: t.to_item_id }));
   S.goals = goals || null;
   S.loadedYear = y;
   rebuildAssets();
@@ -655,7 +656,7 @@ function rowDelta(series){
   return [last - series[pts[pts.length - 2]], last - series[pts[0]]];
 }
 /* 자산 항목 하나하나를 통장처럼: 한 번 넣은 잔액은 다음 달로 그대로 이어지고,
-   자동 이체로 들어오면 더하고 나가면 빼요. 어느 달에 잔액을 직접 넣으면 그 달부터 그 값으로 다시 이어져요.
+   수입이 들어오거나 자동 이체로 들어오면 더하고, 자동 이체로 나가면 빼요. 어느 달에 잔액을 직접 넣으면 그 달부터 그 값으로 다시 이어져요.
    이어지는 기간은 처음 잔액을 넣은(또는 처음 돈이 들어온) 달부터 이번 달까지예요. */
 const itemName = id => id ? S.items.find(i => i.id === id)?.name : null;
 function rebuildAssets(){
@@ -673,7 +674,7 @@ function rebuildAssets(){
       for (const ym of months) {
         const f = flow.get(it.id + '|' + ym) || 0;
         if (isNum(run)) run += f;
-        else if (f > 0) run = f;   // 잔액을 넣은 적 없는 새 적금·청약은 0원에서 시작
+        else if (f > 0) run = f;   // 잔액을 넣은 적 없는 통장은 0원에서 시작
         const man = S.allVals.get(it.id + '|' + ym);
         if (isNum(man)) run = man;
         if (isNum(run)) eff.set(it.id + '|' + ym, run);
@@ -1000,7 +1001,7 @@ function viewAssets(){
     <div class="sumbox"><h3>📊&nbsp; 우리 집 자산 요약 (${m}월 기준)</h3>
       <div class="sc"><div><span>🪙 총자산</span><b>${wonW(total)}</b></div><div><span>💰 금융자산</span><b>${wonW(A.fin[m])}</b></div><div><span>🏦 총부채</span><b>${wonW(A.debt[m])}</b></div><div><span>📊 순자산</span><b style="${isNum(net) && net < 0 ? 'color:var(--r-val)' : ''}">${wonW(net)}</b></div></div></div>
     <section class="sec"><h2>🔎 자산 현황 자세히 알아보기</h2>
-      <p class="cap">흰 칸에 월말 잔액을 넣으면 소계·총자산·순자산이 바로 다시 계산돼요. 회색 칸은 자동 계산이에요. 잔액이 0원이면 빈칸 대신 0을 넣어 주세요.<br>초록 기울임 글씨는 지난 잔액에서 이어진 값이에요(자동 이체로 들어오고 나간 돈 포함). 실제 잔액이 달라진 달만 넣으면 그 달부터 그 값으로 이어져요.</p>
+      <p class="cap">흰 칸에 월말 잔액을 넣으면 소계·총자산·순자산이 바로 다시 계산돼요. 회색 칸은 자동 계산이에요. 잔액이 0원이면 빈칸 대신 0을 넣어 주세요.<br>초록 기울임 글씨는 지난 잔액에서 이어진 값이에요(수입·자동 이체로 들어오고 나간 돈 포함). 실제 잔액이 달라진 달만 넣으면 그 달부터 그 값으로 이어져요.</p>
       ${grid}
       <p class="foot">※ 직전 기록월 대비 / 최초 기록월 대비는 기록이 두 번 이상 있을 때 나타나요. 항목 이름과 순서는 ⚙️ 설정 &gt; 자산 목록에서 바꿀 수 있어요.</p></section>`;
 }
@@ -1138,7 +1139,7 @@ function viewSettings(){
   else if (tab === 'fixed') body = `<section class="sec" style="margin-top:22px"><h2>📌 고정 지출</h2>${viewFixedExpenses()}</section>
     <section class="sec"><h2>🔁 자동 이체</h2>${viewAutoTransfers()}</section>
 `;
-  else if (tab === 'assets') body = `<p class="cap" style="margin-top:16px">항목 하나하나를 통장처럼 관리해요. 현재 잔액을 한 번 넣어 두면 다음 달로 그대로 이어지고, 자동 이체로 들어오고 나간 돈은 저절로 더하고 빼요. 잔액이 실제와 달라지면 그때 다시 넣으면 돼요.</p>
+  else if (tab === 'assets') body = `<p class="cap" style="margin-top:16px">항목 하나하나를 통장처럼 관리해요. 현재 잔액을 한 번 넣어 두면 다음 달로 그대로 이어지고, 거래내역에 들어온 통장을 고른 수입과 자동 이체로 들어오고 나간 돈은 저절로 더하고 빼요. 잔액이 실제와 달라지면 그때 다시 넣으면 돼요.</p>
       <div class="imp-sum" style="margin-top:12px"><span>${Number(nowYm.slice(5))}월 기준 총자산 <b>${wonW(nowSnap.total)}</b></span><span>총부채 <b>${wonW(nowSnap.debt)}</b></span><span>순자산 <b>${wonW(nowSnap.net)}</b></span></div>
       <div class="agroups">${GRP.map(groupCard).join('')}</div>
       <p class="foot">※ 초록 기울임 글씨는 지난 잔액에서 이어진 값이에요. 여기서 넣은 잔액은 이번 달(${Number(nowYm.slice(5))}월) 잔액으로 저장되고, 자산현황 표에서도 같이 보여요.<br>※ 같은 이름은 쓸 수 없어요. 항목을 지우면 그 항목의 잔액 기록도 같이 지워져요.</p>`;
@@ -1182,7 +1183,7 @@ function viewAutoTransfers(){
     <div class="imp-sum" style="margin-top:12px"><span>매월 자동 이체 합계 <b>${won(total)}원</b></span><span>사용 중 ${on.length}개</span></div>
     <div class="page" style="margin-top:0">${rows || '<p class="hint" style="padding:14px">아직 없어요. 아래 버튼으로 추가하세요.</p>'}</div>
     <div style="margin-top:10px"><button class="btn primary sm" data-act="ed-new" data-t="auto_transfers">+ 자동 이체 추가</button></div>
-    <p class="foot">※ 받는 곳 잔액에는 매달 이체 금액이 더해지고, 보내는 곳을 정해 두면 그 잔액에서는 빠져요. 잔액을 넣은 적 없는 새 적금·청약은 0원에서 시작해요.<br>※ 실제 잔액이 다르면 설정 &gt; 자산 목록이나 자산현황에서 그 값을 넣어 주세요. 그 달부터 그 값으로 이어져요.<br>※ 거래내역에서 지우면 그달만 빠지고, 다음 달부터는 계속 들어가요.<br>※ 받는 곳·보내는 곳 목록은 설정 &gt; 자산 목록의 항목이에요.</p>`;
+    <p class="foot">※ 받는 곳 잔액에는 매달 이체 금액이 더해지고, 보내는 곳을 정해 두면 그 잔액에서는 빠져요. 잔액을 넣은 적 없는 통장은 0원에서 시작해요.<br>※ 실제 잔액이 다르면 설정 &gt; 자산 목록이나 자산현황에서 그 값을 넣어 주세요. 그 달부터 그 값으로 이어져요.<br>※ 거래내역에서 지우면 그달만 빠지고, 다음 달부터는 계속 들어가요.<br>※ 받는 곳·보내는 곳 목록은 설정 &gt; 자산 목록의 항목이에요.</p>`;
 }
 function viewFixedExpenses(){
   const list = S.fexp || [];
@@ -1338,7 +1339,7 @@ function inAccField(){
   const list = inAccList();
   if (E.inItem && !list.some(i => i.id === E.inItem)) E.inItem = '';
   return `<div class="fld"><span>들어온 통장</span>${list.length ? `<div class="chips" role="radiogroup" aria-label="들어온 통장">${list.map(i => `<button class="chip ${E.inItem === i.id ? 'on' : ''}" role="radio" aria-checked="${E.inItem === i.id}" data-act="e-in" data-id="${i.id}">${esc(i.name)}</button>`).join('')}</div>` : ''}
-    <span class="hint">목록은 설정 &gt; 자산 목록의 '현금·저축' 항목이에요. 없는 통장은 거기에 추가하세요.</span></div>`;
+    <span class="hint">고른 통장 잔액에 더해져요. 목록은 설정 &gt; 자산 목록의 '현금·저축' 항목이에요.</span></div>`;
 }
 function syncEntry(){
   if (!E) return;
@@ -1397,7 +1398,7 @@ function openMonthInput(){
   const m = curM();
   const lastBefore = it => { for (let k = m - 1; k >= 1; k--) { const v = S.vals.get(it.id + '|' + k); if (isNum(v)) return [k, v]; } const p = S.prevVals.get(it.id); return isNum(p) ? ['작년 12', p] : null; };
 
-  let html = `<p class="hint" style="margin-top:4px">${curY()}년 ${m}월 말 기준 잔액이에요. 비워 두면 지난 잔액에서 이어진 값(자동 이체 포함)을 써요. 실제 잔액이 다르면 그 값만 넣어 주세요.</p>
+  let html = `<p class="hint" style="margin-top:4px">${curY()}년 ${m}월 말 기준 잔액이에요. 비워 두면 지난 잔액에서 이어진 값(수입·자동 이체 포함)을 써요. 실제 잔액이 다르면 그 값만 넣어 주세요.</p>
     <div class="actions" style="margin-top:10px"><button class="btn ghost sm" data-act="mi-fill">빈칸을 이어진 값으로 채우기</button></div>`;
   for (const g of GRP) {
     const its = itemsOf(g.k); if (!its.length) continue;
