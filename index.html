@@ -235,6 +235,12 @@ button{cursor:pointer;background:none;border:0}
 .agrid td{background:var(--cell);text-align:right;padding:0 8px;min-width:96px}
 .agrid td.in{background:#fff;padding:0}
 .agrid td.d{background:#F2F8F5}
+.agrid.chg td.pos{color:#1F6B45}
+.agrid.chg td.neg{color:var(--r-val)}
+.gmode{display:inline-flex;border:1px solid var(--strong);margin:4px 0 8px}
+.gmode button{height:36px;padding:0 16px;font-weight:750;font-size:13.5px;color:var(--mid);border-left:1px solid var(--strong)}
+.gmode button:first-child{border-left:0}
+.gmode button.on{background:var(--strong);color:#fff}
 .agrid thead th.sumh{background:#CDEBDB;line-height:1.15;padding:3px 8px}
 .agrid thead th.sumh small{display:block;font-size:10.5px;font-weight:600;color:#3C7A5A}
 .agrid td.sumc{background:#E6F4EC;font-weight:800;min-width:110px;border-left:2px solid #9CCFB3}
@@ -522,8 +528,9 @@ function toast(m){ const t = $('#toast'); t.textContent = m; t.classList.add('sh
 const S = {
   session: null, view: 'boot', authMode: 'login', authNotice: '',
   member: null, household: null, members: [], settings: null, goals: null,
+  gmode: store.get('gmode') === 'chg' ? 'chg' : 'bal',
   accounts: [], categories: [], items: [], mrules: new Map(), fexp: [], atr: [], carry: new Map(), setTab: store.get('settab') || 'basic',
-  ytx: [], vals: new Map(), prevVals: new Map(), allVals: new Map(), itemTr: [], itemTxRaw: [], amodel: { eff: new Map(), out: new Map() }, loadedYear: null,
+  ytx: [], vals: new Map(), prevVals: new Map(), allVals: new Map(), itemTr: [], itemTxRaw: [], amodel: { eff: new Map(), out: new Map(), diff: new Map() }, loadedYear: null,
   ym: todayStr().slice(0, 7), tab: store.get('tab') || 'home',
   askResolve: null, lastFocus: null
 };
@@ -687,7 +694,7 @@ function rebuildAssets(){
   S.itemTr = S.itemTxRaw.map(t => ({ ym: t.ym, amount: t.amount,
     from: t.type === '수입' ? null : (t.from || (t.type === '지출' ? payLink(t.pay) : null)),
     to: t.type === '지출' ? null : t.to })).filter(t => t.from || t.to);
-  const eff = new Map(), out = new Map(), flow = new Map();
+  const eff = new Map(), out = new Map(), flow = new Map(), diff = new Map();
   for (const t of S.itemTr) {
     if (t.to) flow.set(t.to + '|' + t.ym, (flow.get(t.to + '|' + t.ym) || 0) + t.amount);
     if (t.from) { flow.set(t.from + '|' + t.ym, (flow.get(t.from + '|' + t.ym) || 0) - t.amount); out.set(t.from + '|' + t.ym, (out.get(t.from + '|' + t.ym) || 0) + t.amount); }
@@ -702,16 +709,20 @@ function rebuildAssets(){
       const oy = openYm(it);
       for (const ym of months) {
         if (ym === oy) run = nn(it.opening);   // 원래 들어있던 금액: 그 달 시작 잔액
-        const f = flow.get(it.id + '|' + ym) || 0;
+        const before = run, f = flow.get(it.id + '|' + ym) || 0;
         if (isNum(run)) run += f;
         else if (f > 0) run = f;   // 잔액을 넣은 적 없는 통장은 0원에서 시작
         const man = S.allVals.get(it.id + '|' + ym);
         if (isNum(man)) run = man;
-        if (isNum(run)) eff.set(it.id + '|' + ym, run);
+        if (isNum(run)) {
+          eff.set(it.id + '|' + ym, run);
+          // 그달 변동액 = 월말 잔액 − 월초 잔액 (처음 기록한 달은 그달 들어오고 나간 돈만)
+          diff.set(it.id + '|' + ym, isNum(before) ? run - before : f);
+        }
       }
     }
   }
-  S.amodel = { eff, out };
+  S.amodel = { eff, out, diff };
   const y = S.loadedYear || curY();
   S.vals = new Map(); S.carry = new Map(); S.prevVals = new Map();
   for (const it of S.items) {
@@ -1041,11 +1052,17 @@ function viewAssets(){
     <div class="sumbox"><h3>📊&nbsp; 우리 집 자산 요약 (${m}월 기준)</h3>
       <div class="sc"><div><span>🪙 총자산</span><b>${wonW(total)}</b></div><div><span>💰 금융자산</span><b>${wonW(A.fin[m])}</b></div><div><span>🏦 총부채</span><b>${wonW(A.debt[m])}</b></div><div><span>📊 순자산</span><b style="${isNum(net) && net < 0 ? 'color:var(--r-val)' : ''}">${wonW(net)}</b></div></div></div>
     <section class="sec"><h2>🔎 자산 현황 자세히 알아보기</h2>
-      <p class="cap">흰 칸에 월말 잔액을 넣으면 소계·총자산·순자산이 바로 다시 계산돼요. 회색 칸은 자동 계산이에요. 잔액이 0원이면 빈칸 대신 0을 넣어 주세요.<br>초록 기울임 글씨는 원래 금액(설정)에 수입·지출·자동 이체로 들어오고 나간 돈을 반영해 이어진 값이에요. 주식·차·보증금처럼 값이 바뀌었거나 실제 잔액이 다른 달만 넣으면 그 달부터 그 값으로 이어져요.</p>
+      <div class="gmode" role="radiogroup" aria-label="표 보기">${[['bal', '월말 잔액'], ['chg', '월별 변동액']].map(([v, l]) => `<button role="radio" aria-checked="${S.gmode === v}" class="${S.gmode === v ? 'on' : ''}" data-act="gmode" data-v="${v}">${l}</button>`).join('')}</div>
+      ${S.gmode === 'chg'
+        ? `<p class="cap">매달 늘고 준 금액이에요(월말 잔액 − 월초 잔액). 적금·청약처럼 매달 넣는 통장은 넣은 금액이, 값이 그대로인 자산(보증금·차·대출)은 0으로 나와요. 맨 오른쪽은 올해 늘어난 금액 합계예요.</p>`
+        : `<p class="cap">흰 칸에 월말 잔액을 넣으면 소계·총자산·순자산이 바로 다시 계산돼요. 회색 칸은 자동 계산이에요. 잔액이 0원이면 빈칸 대신 0을 넣어 주세요.<br>초록 기울임 글씨는 원래 금액(설정)에 수입·지출·자동 이체로 들어오고 나간 돈을 반영해 이어진 값이에요. 주식·차·보증금처럼 값이 바뀌었거나 실제 잔액이 다른 달만 넣으면 그 달부터 그 값으로 이어져요.</p>`}
       ${grid}
-      <p class="foot">※ 합계액은 보고 있는 달(${m}월) 말 잔액이에요. 원래 금액(설정)에 그달까지 들어오고 나간 돈을 더하고 뺀 값이고, 표에 직접 넣은 달이 있으면 그 값부터 이어져요.<br>※ 항목 이름·순서·원래 금액은 ⚙️ 설정 &gt; 자산 목록에서 바꿀 수 있어요.</p></section>`;
+      <p class="foot">${S.gmode === 'chg'
+        ? '※ 변동액 = 그달 말 잔액 − 그달 초 잔액. 원래 금액을 넣은 달은 원래 금액에서 늘어난 만큼만 잡혀요.<br>※ 자산 표 값을 고치려면 \'월말 잔액\'으로 바꿔서 넣어 주세요.'
+        : `※ 합계액은 보고 있는 달(${m}월) 말 잔액이에요. 원래 금액(설정)에 그달까지 들어오고 나간 돈을 더하고 뺀 값이고, 표에 직접 넣은 달이 있으면 그 값부터 이어져요.<br>※ 항목 이름·순서·원래 금액은 ⚙️ 설정 &gt; 자산 목록에서 바꿀 수 있어요.`}</p></section>`;
 }
 function assetGrid(A){
+  if (S.gmode === 'chg') return changeGrid();
   const cm = curM();
   const head = `<thead><tr><th colspan="2" style="left:0;z-index:3;position:sticky">구분</th>${MONTHS.map(m => `<th class="${m === cm ? 'cur' : ''}">${m}월</th>`).join('')}<th class="d sumh">합계액<small>${cm}월 말</small></th></tr></thead>`;
   const scell = v => `<td class="d sumc ${isNum(v) && v < 0 ? 'neg' : ''}">${fmt(v)}</td>`;
@@ -1067,6 +1084,40 @@ function assetGrid(A){
     body += `<tr class="sub"><th class="rl" colspan="2">${esc(g.label)} 소계</th>${MONTHS.map(m => `<td class="${m === cm ? 'curc' : ''}">${fmt(subSeries[m])}</td>`).join('')}${scell(subSeries[cm])}</tr>`;
   }
   return `<div class="agrid-wrap" id="agrid-wrap"><table class="agrid">${head}<tbody>${body}</tbody></table></div>`;
+}
+
+// 월별 변동액 표: 매달 늘고 준 금액, 맨 오른쪽은 올해 합계
+function changeGrid(){
+  const cm = curM(), y = curY();
+  const dv = (it, m) => S.amodel.diff.get(`${it.id}|${y}-${pad(m)}`);
+  const sgn = v => !isNum(v) ? '' : v === 0 ? '0' : (v > 0 ? '+' : '−') + won(Math.abs(v));
+  // 부채는 줄면 좋은 거라 색을 반대로
+  const tone = (v, inv) => !isNum(v) || v === 0 ? '' : ((v > 0) !== !!inv ? 'pos' : 'neg');
+  const cells = (series, inv) => MONTHS.map(m => `<td class="${m === cm ? 'curc' : ''} ${tone(series[m], inv)}">${sgn(series[m])}</td>`).join('');
+  const ysum = series => { const v = MONTHS.map(m => series[m]).filter(isNum); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
+  const scell = (v, inv) => `<td class="d sumc ${tone(v, inv)}">${sgn(v)}</td>`;
+  const add = (a, b) => { const o = {}; for (const m of MONTHS) o[m] = isNum(a[m]) || isNum(b[m]) ? (a[m] || 0) + (b[m] || 0) : null; return o; };
+  const neg = a => { const o = {}; for (const m of MONTHS) o[m] = isNum(a[m]) ? -a[m] : null; return o; };
+  const empty = () => { const o = {}; for (const m of MONTHS) o[m] = null; return o; };
+  let assetT = empty(), debtT = empty(), body = '';
+  for (const g of GRP) {
+    const its = itemsOf(g.k);
+    const gcell = rs => `<th class="g" rowspan="${rs}"><span class="ge">${g.emoji}</span>${esc(g.k)}</th>`;
+    if (!its.length) { body += `<tr class="sub">${gcell(1)}<td class="empty-g" colspan="14">항목 없음</td></tr>`; continue; }
+    let sub = empty();
+    its.forEach((it, i) => {
+      const series = {}; for (const m of MONTHS) series[m] = dv(it, m);
+      sub = add(sub, series);
+      body += `<tr>${i === 0 ? gcell(its.length) : ''}<th class="it" title="${esc(it.name)}">${esc(it.name)}</th>${cells(series, g.debt)}${scell(ysum(series), g.debt)}</tr>`;
+    });
+    body += `<tr class="sub"><th class="rl" colspan="2">${esc(g.label)} 소계</th>${cells(sub, g.debt)}${scell(ysum(sub), g.debt)}</tr>`;
+    if (g.debt) debtT = add(debtT, sub); else assetT = add(assetT, sub);
+  }
+  const netT = add(assetT, neg(debtT));
+  const vrow = (label, series, cls, inv) => `<tr class="${cls}"><th class="rl" colspan="2">${label}</th>${cells(series, inv)}${scell(ysum(series), inv)}</tr>`;
+  const top = vrow('총자산 변동', assetT, 'tot') + vrow('총부채 변동', debtT, 'tot', true) + vrow('순자산 변동', netT, 'tot net');
+  const head = `<thead><tr><th colspan="2" style="left:0;z-index:3;position:sticky">구분</th>${MONTHS.map(m => `<th class="${m === cm ? 'cur' : ''}">${m}월</th>`).join('')}<th class="d sumh">${y}년 합계<small>올해 늘어난 금액</small></th></tr></thead>`;
+  return `<div class="agrid-wrap" id="agrid-wrap"><table class="agrid chg">${head}<tbody>${top}${body}</tbody></table></div>`;
 }
 
 /* ===== 📈 자산흐름 ===== */
@@ -2161,6 +2212,7 @@ document.addEventListener('click', async e => {
       case 'month-input': openMonthInput(); break;
       case 'imp-open': openImport(); break;
       case 'settab': S.setTab = el.dataset.v; store.set('settab', S.setTab); render(); break;
+      case 'gmode': S.gmode = el.dataset.v === 'chg' ? 'chg' : 'bal'; store.set('gmode', S.gmode); render(true); break;
       case 'imp-who': IMP.who = el.dataset.v; pickIn(el.parentElement, el); break;
       case 'imp-save': await saveImport(el); break;
       case 'mi-fill': {
