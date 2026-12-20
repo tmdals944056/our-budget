@@ -234,6 +234,7 @@ button{cursor:pointer;background:none;border:0}
 .cin{width:100%;height:30px;border:0;background:transparent;text-align:right;padding:0 8px;font-size:12.5px;font-variant-numeric:tabular-nums;min-width:96px}
 .cin:focus{outline:2px solid var(--cap);outline-offset:-2px;background:#F5F9FF}
 .cin::placeholder{color:#C4C7C5}
+.cin.carry::placeholder{color:#3C7A5A;font-style:italic;font-weight:600}
 .agrid .empty-g{color:#9AA0A6;text-align:left;padding:0 8px;background:#fff}
 
 /* 설정 */
@@ -499,7 +500,7 @@ function toast(m){ const t = $('#toast'); t.textContent = m; t.classList.add('sh
 const S = {
   session: null, view: 'boot', authMode: 'login', authNotice: '',
   member: null, household: null, members: [], settings: null, goals: null,
-  accounts: [], categories: [], fixed: [], items: [], mrules: new Map(), fexp: [], setTab: store.get('settab') || 'basic',
+  accounts: [], categories: [], fixed: [], items: [], mrules: new Map(), fexp: [], atr: [], carry: new Map(), setTab: store.get('settab') || 'basic',
   ytx: [], vals: new Map(), prevVals: new Map(), loadedYear: null,
   balances: {}, prevCardUse: {},
   ym: todayStr().slice(0, 7), tab: store.get('tab') || 'home',
@@ -549,6 +550,7 @@ async function loadBase(){
     q(sb.from('asset_items').select('*').order('sort').order('name')),
   ]);
   try { S.fexp = await q(sb.from('fixed_expenses').select('*').order('sort').order('created_at')); } catch { S.fexp = []; }
+  try { S.atr = await q(sb.from('auto_transfers').select('*').order('sort').order('created_at')); } catch { S.atr = []; }
   let st = settings;
   if (!st) {
     st = { user1: members[0]?.display_name || '사용자1', user2: members[1]?.display_name || null };
@@ -653,9 +655,36 @@ function rowDelta(series){
   const last = series[pts[pts.length - 1]];
   return [last - series[pts[pts.length - 2]], last - series[pts[0]]];
 }
+/* 자동 이체를 받는 항목(청약·적금 등)은 월말 잔액을 비워 둬도 '지난 잔액 + 그달 들어온 이체 − 나간 이체'로 채워요.
+   그달에 다른 항목의 잔액 기록이 있을 때만 채우고, 직접 넣은 값이 있으면 그 값을 써요. */
+const itemName = id => id ? S.items.find(i => i.id === id)?.name : null;
+function carryCalc(){
+  const recorded = new Set(); for (const k of S.vals.keys()) recorded.add(Number(k.split('|')[1]));
+  const flow = new Map(), dest = new Set((S.atr || []).map(t => t.to_item_id)), out = new Map();
+  const add = (k, v) => flow.set(k, (flow.get(k) || 0) + v);
+  for (const x of S.ytx) {
+    if (x.type !== '이체') continue;
+    const m = txM(x);
+    if (x.to_item_id) { dest.add(x.to_item_id); add(x.to_item_id + '|' + m, x.amount); }
+    if (x.from_item_id) { add(x.from_item_id + '|' + m, -x.amount); out.set(x.from_item_id + '|' + m, (out.get(x.from_item_id + '|' + m) || 0) + x.amount); }
+  }
+  const carry = new Map(), expect = new Map();
+  for (const id of dest) {
+    let run = S.prevVals.has(id) ? S.prevVals.get(id) : undefined;
+    for (const m of MONTHS) {
+      if (isNum(run)) run += flow.get(id + '|' + m) || 0;
+      const man = S.vals.get(id + '|' + m);
+      if (isNum(man)) run = man;
+      else if (isNum(run)) { expect.set(id + '|' + m, run); if (recorded.has(m)) carry.set(id + '|' + m, run); }
+    }
+  }
+  return { carry, expect, out, dest };
+}
+function effVal(id, m){ const v = S.vals.get(id + '|' + m); return isNum(v) ? v : S.carry.get(id + '|' + m); }
 function assetCalc(){
+  S.carry = carryCalc().carry;
   const snaps = {};
-  for (const m of MONTHS) snaps[m] = snapshot(it => S.vals.get(it.id + '|' + m));
+  for (const m of MONTHS) snaps[m] = snapshot(it => effVal(it.id, m));
   const total = {}, debt = {}, net = {}, fin = {}, sub = {};
   for (const g of GRP) sub[g.k] = {};
   for (const m of MONTHS) {
@@ -824,7 +853,13 @@ function viewHome(){
 function txSorted(m){
   return S.ytx.filter(x => txM(x) === m).sort((a, b) => a.tx_date < b.tx_date ? -1 : a.tx_date > b.tx_date ? 1 : (a.created_at < b.created_at ? -1 : 1));
 }
-function payName(x){ return x.pay_method || acc(x.account_id)?.name || ''; }
+function trRoute(x){
+  const from = acc(x.account_id)?.name || itemName(x.from_item_id) || '보내는 곳 미정';
+  const to = acc(x.to_account_id)?.name || itemName(x.to_item_id) || '?';
+  return `${from} → ${to}`;
+}
+function payName(x){ return x.type === '이체' && (x.to_item_id || x.from_item_id) ? trRoute(x) : (x.pay_method || acc(x.account_id)?.name || ''); }
+function txTag(x){ return x.fixed_expense_id ? '<span class="fx-tag">고정</span>' : x.auto_transfer_id ? '<span class="fx-tag">자동이체</span>' : ''; }
 function natCell(x){
   if (x.type === '이체') return '이체';
   if (x.type === '수입') return `<span class="nat"><i style="background:var(--s-in)"></i>수입</span>`;
@@ -832,7 +867,7 @@ function natCell(x){
   return `<span class="nat"><i style="background:${NAT_COLOR[n]}"></i>${n}</span>`;
 }
 function txTitle(x){
-  if (x.type === '이체') return x.detail || x.memo || `${acc(x.account_id)?.name ?? '?'} → ${acc(x.to_account_id)?.name ?? '?'}`;
+  if (x.type === '이체') return x.detail || x.memo || trRoute(x);
   return x.detail || x.memo || cat(x.category_id)?.name || x.type;
 }
 function viewTx(){
@@ -870,8 +905,8 @@ function viewTx(){
     const c = cat(x.category_id);
     return `<tr class="${mv ? 'mv' : ''}" data-act="edit-tx" data-id="${x.id}" style="cursor:pointer">
       <td class="m">${txM(x)}월</td><td>${Number(x.tx_date.slice(5, 7))}/${Number(x.tx_date.slice(8, 10))} (${WD[new Date(x.tx_date + 'T00:00:00').getDay()]})</td>
-      <td>${esc(x.who)}</td><td>${natCell(x)}</td><td>${mv ? '통장 이동' : esc(c?.name || '분류 없음')}</td>
-      <td style="white-space:normal;min-width:120px">${esc(txTitle(x))}${x.fixed_expense_id ? '<span class="fx-tag">고정</span>' : ''}</td><td class="tamt">${won(x.amount)}</td>
+      <td>${esc(x.who)}</td><td>${natCell(x)}</td><td>${mv ? (x.to_item_id ? '저축·자산 이체' : '통장 이동') : esc(c?.name || '분류 없음')}</td>
+      <td style="white-space:normal;min-width:120px">${esc(txTitle(x))}${txTag(x)}</td><td class="tamt">${won(x.amount)}</td>
       <td>${esc(payName(x))}</td><td style="white-space:normal;min-width:100px">${esc(x.memo && x.detail ? x.memo : '')}</td></tr>`;
   }).join('');
   let lastDay = '';
@@ -881,8 +916,8 @@ function viewTx(){
     const sep = day !== lastDay ? `<div class="daysep">${Number(day.slice(5, 7))}월 ${Number(day.slice(8, 10))}일 ${WD[new Date(day + 'T00:00:00').getDay()]}요일</div>` : '';
     lastDay = day;
     return `${sep}<button class="txr ${mv ? 'mv' : ''}" data-act="edit-tx" data-id="${x.id}">
-      <span class="t">${esc(txTitle(x))}${x.fixed_expense_id ? '<span class="fx-tag">고정</span>' : ''}</span><span class="a ${x.type === '수입' ? 'in' : ''}">${x.type === '수입' ? '+' : ''}${won(x.amount)}</span>
-      <span class="s"><span>${natCell(x)}</span><span>${mv ? '통장 이동' : esc(c?.name || '분류 없음')}</span><span>${esc(x.who)}</span>${payName(x) ? `<span>${esc(payName(x))}</span>` : ''}${x.memo && x.detail ? `<span>${esc(x.memo)}</span>` : ''}</span></button>`;
+      <span class="t">${esc(txTitle(x))}${txTag(x)}</span><span class="a ${x.type === '수입' ? 'in' : ''}">${x.type === '수입' ? '+' : ''}${won(x.amount)}</span>
+      <span class="s"><span>${natCell(x)}</span><span>${mv ? (x.to_item_id ? '저축·자산 이체' : '통장 이동') : esc(c?.name || '분류 없음')}</span><span>${esc(x.who)}</span>${payName(x) ? `<span>${esc(payName(x))}</span>` : ''}${x.memo && x.detail ? `<span>${esc(x.memo)}</span>` : ''}</span></button>`;
   }).join('');
   const listHtml = list.length ? `<div class="tbl-wrap txt-wrap"><table class="tbl txt"><thead><tr><th>월</th><th>날짜</th><th>사용자</th><th>거래성격</th><th>카테고리</th><th>상세</th><th>금액</th><th>결제수단</th><th>메모</th></tr></thead><tbody>${tableRows}</tbody></table></div><div class="txl">${cardRows}</div>`
     : `<div class="empty-box">${curM()}월 거래가 아직 없어요. 오른쪽 아래 <b>+ 거래 입력</b>으로 첫 거래를 넣어 보세요.</div>`;
@@ -960,7 +995,7 @@ function viewAssets(){
     <div class="sumbox"><h3>📊&nbsp; 우리 집 자산 요약 (${m}월 기준)</h3>
       <div class="sc"><div><span>🪙 총자산</span><b>${wonW(total)}</b></div><div><span>💰 금융자산</span><b>${wonW(A.fin[m])}</b></div><div><span>🏦 총부채</span><b>${wonW(A.debt[m])}</b></div><div><span>📊 순자산</span><b style="${isNum(net) && net < 0 ? 'color:var(--r-val)' : ''}">${wonW(net)}</b></div></div></div>
     <section class="sec"><h2>🔎 자산 현황 자세히 알아보기</h2>
-      <p class="cap">흰 칸에 월말 잔액을 넣으면 소계·총자산·순자산이 바로 다시 계산돼요. 회색 칸은 자동 계산이에요. 잔액이 0원이면 빈칸 대신 0을 넣어 주세요.</p>
+      <p class="cap">흰 칸에 월말 잔액을 넣으면 소계·총자산·순자산이 바로 다시 계산돼요. 회색 칸은 자동 계산이에요. 잔액이 0원이면 빈칸 대신 0을 넣어 주세요.<br>초록 기울임 글씨는 자동 이체로 계산한 잔액이에요(지난 잔액 + 그달 이체). 실제 잔액을 넣으면 그 값을 써요.</p>
       ${grid}
       <p class="foot">※ 직전 기록월 대비 / 최초 기록월 대비는 기록이 두 번 이상 있을 때 나타나요. 항목 이름과 순서는 ⚙️ 설정 &gt; 자산 목록에서 바꿀 수 있어요.</p></section>`;
 }
@@ -980,11 +1015,12 @@ function assetGrid(A){
     if (!its.length) { body += `<tr class="sub">${gcell(1)}<td class="empty-g" colspan="15">항목 없음</td></tr>`; continue; }
     let sd1 = 0, sd2 = 0;
     its.forEach((it, i) => {
-      const series = {}; for (const m of MONTHS) series[m] = S.vals.get(it.id + '|' + m);
+      const series = {}; for (const m of MONTHS) series[m] = effVal(it.id, m);
       const [d1, d2] = rowDelta(series); sd1 += d1 || 0; sd2 += d2 || 0;
       body += `<tr>${i === 0 ? gcell(its.length) : ''}<th class="it" title="${esc(it.name)}">${esc(it.name)}</th>${MONTHS.map(m => {
-        const v = series[m];
-        return `<td class="in ${m === cm ? 'curc' : ''}"><input class="cin" id="c-${it.id}-${m}" data-item="${it.id}" data-m="${m}" inputmode="numeric" autocomplete="off" data-money value="${isNum(v) ? won(v) : ''}" aria-label="${esc(it.name)} ${m}월 말 잔액"></td>`;
+        const v = S.vals.get(it.id + '|' + m), cv = S.carry.get(it.id + '|' + m);
+        const ph = !isNum(v) && isNum(cv) ? ` placeholder="${won(cv)}" title="자동 이체로 계산한 값이에요. 실제 잔액을 넣으면 그 값을 써요."` : '';
+        return `<td class="in ${m === cm ? 'curc' : ''}"><input class="cin ${ph ? 'carry' : ''}" id="c-${it.id}-${m}" data-item="${it.id}" data-m="${m}" inputmode="numeric" autocomplete="off" data-money value="${isNum(v) ? won(v) : ''}"${ph} aria-label="${esc(it.name)} ${m}월 말 잔액"></td>`;
       }).join('')}${dcell(d1)}${dcell(d2)}</tr>`;
     });
     const subSeries = {}; for (const m of MONTHS) subSeries[m] = A.snaps[m].sub[g.k];
@@ -1058,7 +1094,7 @@ function viewSettings(){
       <button class="add-row" data-act="item-add" data-grp="${esc(gr.k)}">+ 항목 추가</button></div>`;
   };
   const me = S.member, hh = S.household;
-  const tabs = [['basic', '기본 정보'], ['fixed', '고정 지출'], ['assets', '자산 목록'], ['account', '가계부 · 계정']];
+  const tabs = [['basic', '기본 정보'], ['fixed', '고정 지출'], ['auto', '자동 이체'], ['assets', '자산 목록'], ['account', '가계부 · 계정']];
   const tab = tabs.some(t => t[0] === S.setTab) ? S.setTab : 'basic';
   let body = '';
   if (tab === 'basic') body = `
@@ -1086,6 +1122,7 @@ function viewSettings(){
         </tbody></table><p class="cdesc">※ 총자산: 부동산·예금·주식 등 모든 자산의 합계 · 금융자산: 현금·저축·투자·연금 합계 (부동산 제외) · 총부채: 대출 합계</p></div>
     </div>`;
   else if (tab === 'fixed') body = viewFixedExpenses();
+  else if (tab === 'auto') body = viewAutoTransfers();
   else if (tab === 'assets') body = `<p class="cap" style="margin-top:16px">자산현황 표에 나오는 항목이에요. ✅ 같은 이름은 쓸 수 없어요. 항목을 지우면 그 항목의 월말 잔액 기록도 같이 지워져요.</p>
       <div class="agroups">${GRP.map(groupCard).join('')}</div>`;
   else body = `
@@ -1105,21 +1142,38 @@ function viewSettings(){
 
 /* ===== 📌 고정 지출 (설정 탭) ===== */
 const realYm = () => todayStr().slice(0, 7);
-function fixedPostedThisMonth(fid){
+function postedThisMonth(field, id){
   const ym = realYm();
-  return S.loadedYear === Number(ym.slice(0, 4)) ? S.ytx.find(x => x.fixed_expense_id === fid && x.tx_date.slice(0, 7) === ym) : null;
+  return S.loadedYear === Number(ym.slice(0, 4)) ? S.ytx.find(x => x[field] === id && x.tx_date.slice(0, 7) === ym) : null;
+}
+const fixedPostedThisMonth = fid => postedThisMonth('fixed_expense_id', fid);
+function monthlyStatus(f, field){
+  const ym = realYm();
+  if (!f.active) return '<span class="pill">중지</span>';
+  if (f.start_ym.slice(0, 7) > ym) return `<span class="pill">${Number(f.start_ym.slice(5, 7))}월부터</span>`;
+  if (f.end_ym && f.end_ym.slice(0, 7) < ym) return '<span class="pill">끝남</span>';
+  return postedThisMonth(field, f.id) ? '<span class="done-tag">이번 달 반영됨</span>' : '<span class="pill">이번 달 빠짐</span>';
+}
+function viewAutoTransfers(){
+  const list = S.atr || [], ym = realYm();
+  const on = list.filter(f => f.active && (!f.end_ym || f.end_ym.slice(0, 7) >= ym));
+  const total = on.reduce((t, f) => t + num(f.amount), 0);
+  const rows = list.map(f => `<button class="srow ${f.active ? '' : 'off'}" data-act="ed-open" data-t="auto_transfers" data-id="${f.id}">
+      <span><b style="font-weight:700">${esc(f.name)}</b>${monthlyStatus(f, 'auto_transfer_id')}
+        <span class="sub" style="display:block;font-size:12px;color:var(--mid)">${esc(itemName(f.from_item_id) || '보내는 곳 미정')} → ${esc(itemName(f.to_item_id) || '?')} · 매월 ${dayTag(f.day_of_month) || '1일'} · ${esc(f.who)}${f.memo ? ' · ' + esc(f.memo) : ''}</span></span>
+      <span class="num" style="font-weight:750">${won(f.amount)}</span></button>`).join('');
+  return `<p class="cap" style="margin-top:16px">주택청약·적금처럼 매달 우리 자산으로 옮기는 돈이에요. 지출이 아니라 '이체'로 거래내역에 들어가고, 받는 항목의 자산현황 잔액에 자동으로 더해져요.</p>
+    <div class="imp-sum" style="margin-top:12px"><span>매월 자동 이체 합계 <b>${won(total)}원</b></span><span>사용 중 ${on.length}개</span></div>
+    <div class="page" style="margin-top:0">${rows || '<p class="hint" style="padding:14px">아직 없어요. 아래 버튼으로 추가하세요.</p>'}</div>
+    <div style="margin-top:10px"><button class="btn primary sm" data-act="ed-new" data-t="auto_transfers">+ 자동 이체 추가</button></div>
+    <p class="foot">※ 받는 항목(청약·적금 등)은 월말 잔액을 비워 둬도 '지난 잔액 + 이번 달 이체'로 계산돼요. 처음 한 번은 실제 잔액을 넣어 둬야 그다음 달부터 계산돼요. 직접 넣은 값이 있으면 그 값을 써요.<br>※ 보내는 통장(월급통장·공용통장)은 월급·카드값도 같이 드나들어서 자동으로 빼지 않아요. 월말 잔액 입력 화면에 이번 달 자동 이체로 나간 금액을 같이 보여 드리니, 실제 잔액을 넣어 주세요.<br>※ 거래내역에서 지우면 그달만 빠지고, 다음 달부터는 계속 들어가요.<br>※ 받는 곳·보내는 곳 목록은 설정 &gt; 자산 목록의 항목이에요.</p>`;
 }
 function viewFixedExpenses(){
   const list = S.fexp || [];
   const on = list.filter(f => f.active && (!f.end_ym || f.end_ym.slice(0, 7) >= realYm()));
   const total = on.reduce((t, f) => t + num(f.amount), 0);
   const ym = realYm();
-  const status = f => {
-    if (!f.active) return '<span class="pill">중지</span>';
-    if (f.start_ym.slice(0, 7) > ym) return `<span class="pill">${Number(f.start_ym.slice(5, 7))}월부터</span>`;
-    if (f.end_ym && f.end_ym.slice(0, 7) < ym) return '<span class="pill">끝남</span>';
-    return fixedPostedThisMonth(f.id) ? '<span class="done-tag">이번 달 반영됨</span>' : '<span class="pill">이번 달 빠짐</span>';
-  };
+  const status = f => monthlyStatus(f, 'fixed_expense_id');
   const rows = list.map(f => `<button class="srow ${f.active ? '' : 'off'}" data-act="ed-open" data-t="fixed_expenses" data-id="${f.id}">
       <span><b style="font-weight:700">${esc(f.name)}</b>${status(f)}
         <span class="sub" style="display:block;font-size:12px;color:var(--mid)">${esc(cat(f.category_id)?.name || '카테고리 없음')} · 매월 ${dayTag(f.day_of_month) || '1일'} · ${esc(f.who)}${f.pay_method ? ' · ' + esc(f.pay_method) : ''}${f.memo ? ' · ' + esc(f.memo) : ''}</span></span>
@@ -1350,12 +1404,14 @@ async function saveEntry(btn, more){
   await refresh();
 }
 function openTransfer(x){
-  openSheet('통장 이동 기록', `<div class="page" style="padding:4px 12px">
+  const [from, to] = trRoute(x).split(' → ');
+  openSheet(x.auto_transfer_id ? '자동 이체 기록' : '통장 이동 기록', `<div class="page" style="padding:4px 12px">
+      ${x.detail ? `<div class="kv"><span>항목</span><b>${esc(x.detail)}</b><span></span></div>` : ''}
       <div class="kv"><span>날짜</span><b>${esc(x.tx_date)}</b><span></span></div>
-      <div class="kv"><span>보낸 통장</span><b>${esc(acc(x.account_id)?.name || '?')}</b><span></span></div>
-      <div class="kv"><span>받은 통장</span><b>${esc(acc(x.to_account_id)?.name || '?')}</b><span></span></div>
+      <div class="kv"><span>보낸 곳</span><b>${esc(from)}</b><span></span></div>
+      <div class="kv"><span>받은 곳</span><b>${esc(to)}</b><span></span></div>
       <div class="kv" style="border:0"><span>금액</span><b>${won(x.amount)}원</b><span></span></div></div>
-    <p class="hint">고정 항목에서 기록한 통장끼리의 이동이에요. 수입·지출이 아니라서 합계에는 들어가지 않아요.</p>
+    <p class="hint">${x.auto_transfer_id ? '설정 &gt; 자동 이체에서 매달 들어가는 이체예요. 지출이 아니라서 수입·지출 합계에는 안 들어가고, 받은 곳의 자산현황 잔액에 더해져요. 지우면 이번 달만 빠지고 다음 달부터는 계속 들어가요.' : '통장끼리 옮긴 돈이에요. 수입·지출이 아니라서 합계에는 들어가지 않아요.'}</p>
     <div class="actions"><button class="btn ghost danger grow" data-act="tr-del" data-id="${x.id}">이 기록 지우기</button></div>`);
 }
 
@@ -1363,13 +1419,17 @@ function openTransfer(x){
 function openMonthInput(){
   const m = curM();
   const lastBefore = it => { for (let k = m - 1; k >= 1; k--) { const v = S.vals.get(it.id + '|' + k); if (isNum(v)) return [k, v]; } const p = S.prevVals.get(it.id); return isNum(p) ? ['작년 12', p] : null; };
+  const CC = carryCalc();
   let html = `<p class="hint" style="margin-top:4px">${curY()}년 ${m}월 말 기준 잔액이에요. 비워 두면 기록하지 않은 걸로 쳐요. 잔액이 0원이면 0을 넣어 주세요.</p>
     <div class="actions" style="margin-top:10px"><button class="btn ghost sm" data-act="mi-fill">빈칸을 지난 기록으로 채우기</button></div>`;
   for (const g of GRP) {
     const its = itemsOf(g.k); if (!its.length) continue;
     html += `<div class="mi-g">${g.emoji} ${esc(g.label)}</div>` + its.map(it => {
-      const v = S.vals.get(it.id + '|' + m), lb = lastBefore(it);
-      return `<label class="mi-row"><span class="nm">${esc(it.name)}${lb ? `<span class="pv">지난 기록 ${lb[0]}월 말 ${won(lb[1])}</span>` : ''}</span><input data-mi="${it.id}" data-prev="${lb ? lb[1] : ''}" inputmode="numeric" autocomplete="off" data-money value="${isNum(v) ? won(v) : ''}" aria-label="${esc(it.name)} ${m}월 말 잔액"></label>`;
+      const v = S.vals.get(it.id + '|' + m), lb = lastBefore(it), ex = CC.expect.get(it.id + '|' + m), out = CC.out.get(it.id + '|' + m);
+      const fill = isNum(ex) ? ex : (lb ? lb[1] : '');
+      const note = isNum(ex) ? `<span class="pv" style="color:#3C7A5A">자동 이체 반영 예상 ${won(ex)}</span>` : (lb ? `<span class="pv">지난 기록 ${lb[0]}월 말 ${won(lb[1])}</span>` : '');
+      const outNote = out ? `<span class="pv" style="color:var(--r-ink)">이번 달 자동 이체로 나간 돈 −${won(out)}</span>` : '';
+      return `<label class="mi-row"><span class="nm">${esc(it.name)}${note}${outNote}</span><input data-mi="${it.id}" data-prev="${fill}" inputmode="numeric" autocomplete="off" data-money value="${isNum(v) ? won(v) : ''}" ${isNum(ex) && !isNum(v) ? `placeholder="${won(ex)}"` : ''} aria-label="${esc(it.name)} ${m}월 말 잔액"></label>`;
     }).join('');
   }
   html += `<p class="err" id="mi-err" role="alert"></p><div class="actions"><button class="btn primary grow" data-act="mi-save">저장</button></div>`;
@@ -1712,6 +1772,20 @@ function specFor(t){
       { k: 'active', label: '매월 반영하기', type: 'toggle' },
     ];
   }
+  if (t === 'auto_transfers') {
+    const opt = (pred) => S.items.filter(i => i.active && pred(i)).sort((a, b) => GRP.findIndex(g => g.k === a.grp) - GRP.findIndex(g => g.k === b.grp) || a.sort - b.sort).map(i => [i.id, `${GRP_OF[i.grp]?.k || i.grp} · ${i.name}`]);
+    return [
+      { k: 'name', label: '항목 이름', type: 'text', req: true, hint: '예: 승민 주택청약, 청년미래적금' },
+      { k: 'to_item_id', label: '받는 곳 (자산 항목)', type: 'select', req: true, opts: [['', '(고르기)'], ...opt(i => i.grp !== '부채')] },
+      { k: 'from_item_id', label: '보내는 곳', type: 'select', opts: [['', '(정하지 않음)'], ...opt(i => i.grp === '현금·저축')], hint: '월급통장·공용통장 같은 통장이에요. 자산 목록에 있어야 고를 수 있어요.' },
+      { k: 'amount', label: '매월 금액', type: 'money', req: true },
+      { k: 'day_of_month', label: '매월 날짜 (1~31, 31은 말일)', type: 'number', hint: '비워 두면 1일로 들어가요.' },
+      { k: 'who', label: '사용자', type: 'select', opts: who },
+      { k: 'memo', label: '메모', type: 'text' },
+      { k: 'start_ym', label: '시작 월', type: 'month', hint: '이 달부터 매달 들어가요.' },
+      { k: 'active', label: '매월 반영하기', type: 'toggle' },
+    ];
+  }
   if (t === 'accounts') return [
     { k: 'name', label: '이름', type: 'text', req: true },
     { k: 'kind', label: '종류', type: 'select', opts: KINDS.map(v => [v, v]) },
@@ -1740,6 +1814,7 @@ function specFor(t){
 function defaultsFor(t){
   const next = list => (list.reduce((m, x) => Math.max(m, x.sort || 0), 0) + 10);
   if (t === 'accounts') return { kind: '기타', owner: myUser(), sort: next(S.accounts), active: true };
+  if (t === 'auto_transfers') return { who: myUser(), start_ym: realYm() + '-01', sort: next(S.atr || []), active: true };
   if (t === 'fixed_expenses') return { who: myUser(), pay_method: (S.settings?.pay_methods || []).includes('계좌이체') ? '계좌이체' : null, start_ym: realYm() + '-01', sort: next(S.fexp || []), active: true };
   return { group_name: '말일 분배', type: '이체', who: myUser(), sort: next(S.fixed), active: true };
 }
@@ -1772,7 +1847,7 @@ function readForm(spec, form){
   }
   return o;
 }
-const TITLES = { accounts: '통장·카드', fixed_items: '통장 이동 항목', fixed_expenses: '고정 지출' };
+const TITLES = { accounts: '통장·카드', fixed_items: '통장 이동 항목', fixed_expenses: '고정 지출', auto_transfers: '자동 이체' };
 function openEditor(t, row){
   ED = { t, id: row?.id || null };
   const spec = specFor(t), vals = row || defaultsFor(t);
@@ -1791,6 +1866,13 @@ async function saveEditor(form){
     if (!o.start_ym) o.start_ym = realYm() + '-01';
     o.who = o.who || '공동';
   }
+  if (ED.t === 'auto_transfers') {
+    if (!(o.amount > 0)) return err('매월 금액을 넣어 주세요.');
+    if (o.from_item_id && o.from_item_id === o.to_item_id) return err('보내는 곳과 받는 곳이 같아요.');
+    if (o.day_of_month !== null && !(o.day_of_month >= 1 && o.day_of_month <= 31 && Number.isInteger(o.day_of_month))) return err('날짜는 1~31 사이로 넣어 주세요.');
+    if (!o.start_ym) o.start_ym = realYm() + '-01';
+    o.who = o.who || '공동';
+  }
   if (ED.t === 'fixed_items') {
     if (o.day_of_month !== null && !(o.day_of_month >= 1 && o.day_of_month <= 31)) return err('날짜는 1~31 사이로 넣어 주세요.');
     if (o.amount !== null && o.amount <= 0) o.amount = null;
@@ -1801,7 +1883,8 @@ async function saveEditor(form){
     o.who = o.who || '공동';
   }
   const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
-  const before = ED.t === 'fixed_expenses' && ED.id ? (S.fexp || []).find(f => f.id === ED.id) : null;
+  const before = ED.id && ED.t === 'fixed_expenses' ? (S.fexp || []).find(f => f.id === ED.id) : null;
+  const beforeT = ED.id && ED.t === 'auto_transfers' ? (S.atr || []).find(f => f.id === ED.id) : null;
   try {
     if (ED.id) await q(sb.from(ED.t).update(o).eq('id', ED.id));
     else await q(sb.from(ED.t).insert(o));
@@ -1819,11 +1902,23 @@ async function saveEditor(form){
       } catch (e) { msg = '저장했어요. 이번 달 거래내역은 못 고쳤어요: ' + errMsg(e); }
     }
   }
+  if (beforeT) {
+    const posted = postedThisMonth('auto_transfer_id', beforeT.id);
+    const changed = ['name', 'amount', 'day_of_month', 'who', 'memo', 'from_item_id', 'to_item_id'].some(k => (beforeT[k] ?? null) !== (o[k] ?? null) && !(k === 'amount' && num(beforeT[k]) === num(o[k])));
+    if (posted && changed && confirm('이번 달 거래내역에 이미 들어간 것도 바꾼 내용으로 고칠까요?\n취소를 누르면 다음 달부터 바뀌어요.')) {
+      const [, , last] = monthRange(posted.tx_date.slice(0, 7));
+      try {
+        await q(sb.from('transactions').update({ amount: o.amount, who: o.who, detail: o.name, memo: o.memo, from_item_id: o.from_item_id, to_item_id: o.to_item_id,
+          tx_date: `${posted.tx_date.slice(0, 7)}-${pad(Math.min(o.day_of_month || 1, last))}` }).eq('id', posted.id));
+        msg = '저장했어요. 이번 달 거래내역도 고쳤어요';
+      } catch (e) { msg = '저장했어요. 이번 달 거래내역은 못 고쳤어요: ' + errMsg(e); }
+    }
+  }
   closeSheet(); toast(msg);
   await refresh(true);
 }
 async function deleteEditor(){
-  const warn = { accounts: '이 통장을 지울까요? 안 쓰는 통장이면 "목록에 보이기"를 끄는 걸 권해요.', fixed_items: '이 항목을 지울까요? 이미 남긴 기록은 그대로 있어요.', fixed_expenses: '이 고정 지출을 지울까요?\n다음 달부터 안 들어가고, 이미 거래내역에 들어간 달은 그대로 남아요.\n잠깐 멈추려면 "매월 반영하기"를 끄세요.' }[ED.t];
+  const warn = { accounts: '이 통장을 지울까요? 안 쓰는 통장이면 "목록에 보이기"를 끄는 걸 권해요.', fixed_items: '이 항목을 지울까요? 이미 남긴 기록은 그대로 있어요.', fixed_expenses: '이 고정 지출을 지울까요?\n다음 달부터 안 들어가고, 이미 거래내역에 들어간 달은 그대로 남아요.\n잠깐 멈추려면 "매월 반영하기"를 끄세요.', auto_transfers: '이 자동 이체를 지울까요?\n다음 달부터 안 들어가고, 이미 거래내역에 들어간 달은 그대로 남아요.\n잠깐 멈추려면 "매월 반영하기"를 끄세요.' }[ED.t];
   if (!confirm(warn)) return;
   try { await q(sb.from(ED.t).delete().eq('id', ED.id)); } catch (e) { $('#ed-err').textContent = errMsg(e); return; }
   closeSheet(); toast('지웠어요');
@@ -2057,7 +2152,8 @@ document.addEventListener('click', async e => {
         closeSheet(); toast('지웠어요'); await refresh(); break;
       }
       case 'tr-del': {
-        if (!confirm('이 통장 이동 기록을 지울까요?')) break;
+        const tx = S.ytx.find(x => x.id === id);
+        if (!confirm(tx?.auto_transfer_id ? '이 자동 이체 기록을 지울까요?\n이번 달만 빠지고, 다음 달부터는 계속 들어가요.' : '이 통장 이동 기록을 지울까요?')) break;
         await q(sb.from('transactions').delete().eq('id', id));
         closeSheet(); toast('지웠어요'); await refresh(); break;
       }
@@ -2137,7 +2233,7 @@ document.addEventListener('click', async e => {
       }
       case 'ed-new': openEditor(el.dataset.t, null); break;
       case 'ed-open': {
-        const list = { accounts: S.accounts, fixed_items: S.fixed, fixed_expenses: S.fexp }[el.dataset.t];
+        const list = { accounts: S.accounts, fixed_items: S.fixed, fixed_expenses: S.fexp, auto_transfers: S.atr }[el.dataset.t];
         const row = list.find(x => x.id === id); if (row) openEditor(el.dataset.t, row); break;
       }
       case 'ed-del': await deleteEditor(); break;
