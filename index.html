@@ -439,13 +439,13 @@ const NATURES = ['정기','일상','비정기'];
 const NAT_COLOR = { 정기: 'var(--s-reg)', 일상: 'var(--s-day)', 비정기: 'var(--s-irr)' };
 const NAT_HEX = { 정기: '#6a4ce2', 일상: '#ee7fac', 비정기: '#f2a600' };
 // 거래성격 값(정기·일상·비정기)은 그대로 두고, 화면에 보이는 이름만 우리 통장 이름으로
-const NAT_LABEL = { 정기: '고정비', 일상: '생활비 통장', 비정기: '계절비 통장' };
+const NAT_LABEL = { 정기: '고정비', 일상: '생활비', 비정기: '계절비' };
 const natL = n => NAT_LABEL[n] || n;
 const NAT_HELP = {
   수입: '급여·상여·부수입처럼 들어온 돈',
   정기: '고정비: 관리비·보험료·통신비·용돈처럼 매달 정해져서 나가는 지출',
-  일상: '생활비 통장: 식비·생활용품처럼 평소 생활하면서 쓰는 지출',
-  비정기: '계절비 통장: 여행·경조사·병원·차 보험처럼 가끔 크게 나가는 지출'
+  일상: '생활비: 식비·생활용품처럼 평소 생활하면서 쓰는 지출',
+  비정기: '계절비: 여행·경조사·병원·차 보험처럼 가끔 크게 나가는 지출'
 };
 // 자산현황 묶음 (양식 순서 + 자동차 등 기타자산)
 const GRP = [
@@ -571,13 +571,13 @@ async function loadYear(){
   const [tx, vals, trs, goals] = await Promise.all([
     fetchAll(() => sb.from('transactions').select('*').gte('tx_date', `${y}-01-01`).lte('tx_date', `${y}-12-31`).order('tx_date').order('created_at')),
     fetchAll(() => sb.from('asset_values').select('item_id,ym,amount').order('ym')),
-    fetchAll(() => sb.from('transactions').select('tx_date,type,amount,from_item_id,to_item_id').in('type', ['이체', '수입']).order('tx_date')),
+    fetchAll(() => sb.from('transactions').select('tx_date,type,amount,from_item_id,to_item_id').in('type', ['이체', '수입', '지출']).order('tx_date')),
     q(sb.from('year_goals').select('*').eq('year', y).maybeSingle()),
   ]);
   S.ytx = (tx || []).map(x => ({ ...x, amount: num(x.amount) }));
   S.allVals = new Map((vals || []).map(v => [`${v.item_id}|${v.ym.slice(0, 7)}`, num(v.amount)]));
-  // 통장에 들어오고 나간 돈: 자동 이체(보내는 곳 → 받는 곳)와 수입(들어온 통장)
-  S.itemTr = (trs || []).filter(t => t.from_item_id || t.to_item_id).map(t => ({ ym: t.tx_date.slice(0, 7), amount: num(t.amount), from: t.type === '이체' ? t.from_item_id : null, to: t.to_item_id }));
+  // 통장에 들어오고 나간 돈: 자동 이체(보내는 곳 → 받는 곳), 수입(들어온 통장), 고정 지출(나가는 통장)
+  S.itemTr = (trs || []).map(t => ({ ym: t.tx_date.slice(0, 7), amount: num(t.amount), from: t.type === '수입' ? null : t.from_item_id, to: t.type === '지출' ? null : t.to_item_id })).filter(t => t.from || t.to);
   S.goals = goals || null;
   S.loadedYear = y;
   rebuildAssets();
@@ -656,7 +656,7 @@ function rowDelta(series){
   return [last - series[pts[pts.length - 2]], last - series[pts[0]]];
 }
 /* 자산 항목 하나하나를 통장처럼: 한 번 넣은 잔액은 다음 달로 그대로 이어지고,
-   수입이 들어오거나 자동 이체로 들어오면 더하고, 자동 이체로 나가면 빼요. 어느 달에 잔액을 직접 넣으면 그 달부터 그 값으로 다시 이어져요.
+   수입이 들어오거나 자동 이체로 들어오면 더하고, 자동 이체·고정 지출로 나가면 빼요. 어느 달에 잔액을 직접 넣으면 그 달부터 그 값으로 다시 이어져요.
    이어지는 기간은 처음 잔액을 넣은(또는 처음 돈이 들어온) 달부터 이번 달까지예요. */
 const itemName = id => id ? S.items.find(i => i.id === id)?.name : null;
 function rebuildAssets(){
@@ -897,7 +897,7 @@ function viewTx(){
     </tbody></table>`;
 
   const natTot = s.expense;
-  const natPanel = `<div class="panel"><h3>지출성격 비중</h3><div class="pcap">고정비 · 생활비 통장 · 계절비 통장</div>
+  const natPanel = `<div class="panel"><h3>지출성격 비중</h3><div class="pcap">고정비 · 생활비 · 계절비</div>
     ${natTot ? `<div class="stack" role="img" aria-label="지출성격 비중">${NATURES.filter(n => s[n] > 0).map(n => `<i style="width:${(s[n] / natTot * 100).toFixed(2)}%;background:${NAT_COLOR[n]}" data-tip="${natL(n)} ${won(s[n])}원 (${pct(s[n] / natTot)})"></i>`).join('')}</div>
     <div class="leg-rows">${NATURES.map(n => `<div class="lr"><i class="sw" style="background:${NAT_COLOR[n]}"></i><span>${natL(n)}</span><span class="v">${won(s[n])}</span><span class="pc">${pct(s[n] / natTot)}</span></div>`).join('')}</div>` : '<p class="empty">이번 달 지출 기록 없음</p>'}</div>`;
   const capOf = { 정기: '※ 매달 정해져서 나가는 지출', 일상: '※ 평소 생활하면서 쓰는 지출', 비정기: '※ 여행ㆍ경조사ㆍ병원 등 가끔 크게 나가는 지출' };
@@ -953,7 +953,7 @@ function viewYear(){
     { name: '총지출', color: '#f47230', values: v('expense') },
     { name: '잉여금', color: '#00b894', values: v('surplus') }] });
   const natSeries = NATURES.map(n => ({ name: natL(n), color: NAT_HEX[n], values: v(n) }));
-  const chartB = monthChart({ label: '월별 고정비, 생활비 통장, 계절비 통장 지출 누적 막대그래프', stacked: true, series: natSeries });
+  const chartB = monthChart({ label: '월별 고정비, 생활비, 계절비 지출 누적 막대그래프', stacked: true, series: natSeries });
   const cell = (n, cls = '') => `<td class="${cls} ${isNum(n) && n < 0 ? 'neg' : ''}">${fmt(n)}</td>`;
   const th = (t, bg, ink) => `<th style="background:${bg};color:${ink}">${esc(t)}</th>`;
   const body = rows.map((r, i) => `<tr class="click ${i + 1 === curM() ? 'cur' : ''}" data-act="goto-month" data-m="${i + 1}" title="${i + 1}월 거래내역 보기">
@@ -973,7 +973,7 @@ function viewYear(){
         <div class="chart-card"><h3>월별 고정비 · 생활비 · 계절비 지출</h3>${legend(natSeries)}${chartB}</div>
       </div></section>
     <section class="sec"><h2>📋 월별 현금흐름 상세</h2><p class="cap">거래내역 입력을 기준으로 자동 집계되며, 아직 입력하지 않은 달은 빈칸으로 표시돼요. 달을 누르면 그달 거래내역으로 가요.</p>
-      <div class="tbl-wrap"><table class="tbl stick"><thead><tr>${th('월', 'var(--head)', 'inherit')}${th('수입', 'var(--b-h)', 'var(--b-ink)')}${th('고정비', 'var(--r-b)', 'var(--r-ink)')}${th('생활비 통장', 'var(--r-b)', 'var(--r-ink)')}${th('계절비 통장', 'var(--r-b)', 'var(--r-ink)')}${th('총지출', 'var(--r-h)', 'var(--r-ink)')}${th('잉여금', 'var(--g-th)', 'var(--g-ink)')}${th('잉여율', 'var(--g-th)', 'var(--g-ink)')}</tr></thead>
+      <div class="tbl-wrap"><table class="tbl stick"><thead><tr>${th('월', 'var(--head)', 'inherit')}${th('수입', 'var(--b-h)', 'var(--b-ink)')}${th('고정비', 'var(--r-b)', 'var(--r-ink)')}${th('생활비', 'var(--r-b)', 'var(--r-ink)')}${th('계절비', 'var(--r-b)', 'var(--r-ink)')}${th('총지출', 'var(--r-h)', 'var(--r-ink)')}${th('잉여금', 'var(--g-th)', 'var(--g-ink)')}${th('잉여율', 'var(--g-th)', 'var(--g-ink)')}</tr></thead>
       <tbody>${body}${totRow}</tbody></table></div>
       <p class="foot">※ 잉여금 = 수입 − 총지출, 잉여율 = 잉여금 ÷ 수입.</p></section>`;
 }
@@ -1193,7 +1193,7 @@ function viewFixedExpenses(){
   const status = f => monthlyStatus(f, 'fixed_expense_id');
   const rows = list.map(f => `<button class="srow ${f.active ? '' : 'off'}" data-act="ed-open" data-t="fixed_expenses" data-id="${f.id}">
       <span><b style="font-weight:700">${esc(f.name)}</b>${status(f)}
-        <span class="sub" style="display:block;font-size:12px;color:var(--mid)">${esc(cat(f.category_id)?.name || '카테고리 없음')} · 매월 ${dayTag(f.day_of_month) || '1일'} · ${esc(f.who)}${f.pay_method ? ' · ' + esc(f.pay_method) : ''}${f.memo ? ' · ' + esc(f.memo) : ''}</span></span>
+        <span class="sub" style="display:block;font-size:12px;color:var(--mid)">${esc(cat(f.category_id)?.name || '카테고리 없음')} · 매월 ${dayTag(f.day_of_month) || '1일'} · ${esc(f.who)}${f.from_item_id && itemName(f.from_item_id) ? ' · ' + esc(itemName(f.from_item_id)) + '에서' : ''}${f.pay_method ? ' · ' + esc(f.pay_method) : ''}${f.memo ? ' · ' + esc(f.memo) : ''}</span></span>
       <span class="num" style="font-weight:750">${won(f.amount)}</span></button>`).join('');
   return `<p class="cap">매달 나가는 고정 지출이에요. 그달 가계부를 처음 열 때 그달 거래내역에 '고정비' 지출로 자동으로 들어가요.</p>
     <div class="imp-sum" style="margin-top:12px"><span>매월 고정 지출 합계 <b>${won(total)}원</b></span><span>사용 중 ${on.length}개</span></div>
@@ -1406,7 +1406,7 @@ function openMonthInput(){
       const v = S.vals.get(it.id + '|' + m), lb = lastBefore(it), ex = S.carry.get(it.id + '|' + m), out = S.amodel.out.get(`${it.id}|${S.ym}`);
       const fill = isNum(ex) ? ex : (lb ? lb[1] : '');
       const note = isNum(ex) ? `<span class="pv" style="color:#3C7A5A">지난 잔액에서 이어진 값 ${won(ex)}</span>` : (lb ? `<span class="pv">지난 기록 ${lb[0]}월 말 ${won(lb[1])}</span>` : '');
-      const outNote = out ? `<span class="pv" style="color:var(--r-ink)">이번 달 자동 이체로 나간 돈 −${won(out)}</span>` : '';
+      const outNote = out ? `<span class="pv" style="color:var(--r-ink)">이번 달 이체·고정 지출로 나간 돈 −${won(out)}</span>` : '';
       return `<label class="mi-row"><span class="nm">${esc(it.name)}${note}${outNote}</span><input data-mi="${it.id}" data-prev="${fill}" inputmode="numeric" autocomplete="off" data-money value="${isNum(v) ? won(v) : ''}" ${isNum(ex) && !isNum(v) ? `placeholder="${won(ex)}"` : ''} aria-label="${esc(it.name)} ${m}월 말 잔액"></label>`;
     }).join('');
   }
@@ -1760,6 +1760,7 @@ function specFor(t){
       { k: 'amount', label: '매월 금액', type: 'money', req: true },
       { k: 'day_of_month', label: '매월 날짜 (1~31, 31은 말일)', type: 'number', hint: '비워 두면 1일로 들어가요.' },
       { k: 'who', label: '사용자', type: 'select', opts: who },
+      { k: 'from_item_id', label: '나가는 통장', type: 'select', opts: [['', '(정하지 않음)'], ...S.items.filter(i => i.grp === '현금·저축' && i.active).sort((a, b) => a.sort - b.sort).map(i => [i.id, i.name])], hint: '고른 통장 잔액에서 매달 빠져요. 목록은 설정 > 자산 목록의 현금·저축 항목이에요.' },
       { k: 'pay_method', label: '결제수단', type: 'select', opts: [['', '(없음)'], ...pays.map(p => [p, p])] },
       { k: 'memo', label: '메모', type: 'text' },
       { k: 'start_ym', label: '시작 월', type: 'month', hint: '이 달부터 매달 들어가요.' },
@@ -1785,7 +1786,7 @@ function specFor(t){
 function defaultsFor(t){
   const next = list => (list.reduce((m, x) => Math.max(m, x.sort || 0), 0) + 10);
   if (t === 'auto_transfers') return { who: myUser(), start_ym: realYm() + '-01', sort: next(S.atr || []), active: true };
-  if (t === 'fixed_expenses') return { who: myUser(), pay_method: (S.settings?.pay_methods || []).includes('계좌이체') ? '계좌이체' : null, start_ym: realYm() + '-01', sort: next(S.fexp || []), active: true };
+  if (t === 'fixed_expenses') return { who: myUser(), from_item_id: S.items.find(i => i.grp === '현금·저축' && i.active && i.name === '월급통장')?.id || null, pay_method: (S.settings?.pay_methods || []).includes('계좌이체') ? '계좌이체' : null, start_ym: realYm() + '-01', sort: next(S.fexp || []), active: true };
   return {};
 }
 function renderField(f, v){
@@ -1852,11 +1853,11 @@ async function saveEditor(form){
   let msg = '저장했어요';
   if (before) {
     const posted = fixedPostedThisMonth(before.id);
-    const changed = ['name', 'category_id', 'amount', 'day_of_month', 'who', 'pay_method', 'memo'].some(k => (before[k] ?? null) !== (o[k] ?? null) && !(k === 'amount' && num(before[k]) === num(o[k])));
+    const changed = ['name', 'category_id', 'amount', 'day_of_month', 'who', 'pay_method', 'memo', 'from_item_id'].some(k => (before[k] ?? null) !== (o[k] ?? null) && !(k === 'amount' && num(before[k]) === num(o[k])));
     if (posted && changed && confirm('이번 달 거래내역에 이미 들어간 것도 바꾼 내용으로 고칠까요?\n취소를 누르면 다음 달부터 바뀌어요.')) {
       const [, , last] = monthRange(posted.tx_date.slice(0, 7));
       try {
-        await q(sb.from('transactions').update({ amount: o.amount, category_id: o.category_id, who: o.who, pay_method: o.pay_method, detail: o.name, memo: o.memo,
+        await q(sb.from('transactions').update({ amount: o.amount, category_id: o.category_id, who: o.who, pay_method: o.pay_method, detail: o.name, memo: o.memo, from_item_id: o.from_item_id || null,
           tx_date: `${posted.tx_date.slice(0, 7)}-${pad(Math.min(o.day_of_month || 1, last))}` }).eq('id', posted.id));
         msg = '저장했어요. 이번 달 거래내역도 고쳤어요';
       } catch (e) { msg = '저장했어요. 이번 달 거래내역은 못 고쳤어요: ' + errMsg(e); }
