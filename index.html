@@ -454,6 +454,8 @@ function authMsg(e){
   if (/rate limit/i.test(m)) return '요청이 잦아서 잠시 막혔어요. 조금 뒤에 다시 해 주세요.';
   if (/Password should be/i.test(m)) return '비밀번호는 6자 이상으로 정해 주세요.';
   if (/valid email|invalid format/i.test(m)) return '이메일 주소를 다시 확인해 주세요.';
+  if (/should be different/i.test(m)) return '지금 쓰는 비밀번호와 다르게 정해 주세요.';
+  if (/reauthentication|nonce/i.test(m)) return '보안 확인이 필요해요. 로그아웃 후 다시 로그인해서 바꿔 주세요.';
   return errMsg(e);
 }
 let toastT;
@@ -1059,6 +1061,8 @@ function viewSettings(){
         <div class="kv"><span>초대코드</span><b class="code">${esc(hh?.invite_code)}</b><button class="link" data-act="copy-code">복사</button></div>
         <div class="kv"><span>함께 쓰는 계정</span><b>${S.members.map(m => esc(m.display_name)).join(', ')}</b><span></span></div>
         <div class="kv"><span>내 계정 이름</span><b>${esc(me?.display_name)}</b><button class="link" data-act="me-rename">바꾸기</button></div>
+        <div class="kv"><span>로그인 이메일</span><b>${esc(S.session?.user?.email || '')}</b><span></span></div>
+        <div class="kv"><span>비밀번호</span><b>••••••</b><button class="link" data-act="pw-open">바꾸기</button></div>
       </div>
       <div style="margin-top:16px"><button class="btn ghost" data-act="logout">로그아웃</button></div></section>`;
 }
@@ -1644,6 +1648,19 @@ document.addEventListener('submit', async e => {
     return;
   }
   if (kind === 'editor') { await saveEditor(form); return; }
+  if (kind === 'pw') {
+    const F = form.elements, a = F['pw1'].value, b2 = F['pw2'].value, err = $('#pw-err');
+    err.textContent = '';
+    if (a.length < 6) { err.textContent = '비밀번호는 6자 이상으로 정해 주세요.'; return; }
+    if (a !== b2) { err.textContent = '두 칸에 넣은 비밀번호가 달라요.'; return; }
+    btn.disabled = true;
+    try {
+      const { error } = await sb.auth.updateUser({ password: a });
+      if (error) throw error;
+      closeSheet(); toast('비밀번호를 바꿨어요. 다음 로그인부터 새 비밀번호를 쓰세요');
+    } catch (ex) { err.textContent = authMsg(ex); btn.disabled = false; }
+    return;
+  }
   if (kind === 'ask') {
     const v = form.elements['v'].value.trim(); if (!v) return;
     const r = S.askResolve; S.askResolve = null; closeSheet(); r && r(v);
@@ -1779,6 +1796,16 @@ document.addEventListener('click', async e => {
         const v = await askText('내 계정 이름 바꾸기', '내 계정 이름', S.member?.display_name); if (!v) break;
         await q(sb.from('members').update({ display_name: v }).eq('user_id', S.member.user_id));
         S.member.display_name = v; toast('바꿨어요'); await refresh(true); break;
+      }
+      case 'pw-open': {
+        openSheet('비밀번호 바꾸기', `<form data-form="pw" novalidate>
+          <p class="hint" style="margin-top:4px">${esc(S.session?.user?.email || '')} 계정의 비밀번호를 바꿔요.</p>
+          <label class="fld"><span>새 비밀번호 (6자 이상)</span><input name="pw1" type="password" autocomplete="new-password" minlength="6" required></label>
+          <label class="fld"><span>새 비밀번호 한 번 더</span><input name="pw2" type="password" autocomplete="new-password" minlength="6" required></label>
+          <p class="err" id="pw-err" role="alert"></p>
+          <div class="actions"><button class="btn primary grow" type="submit">비밀번호 바꾸기</button></div></form>`);
+        setTimeout(() => $('#sheet input')?.focus(), 60);
+        break;
       }
       case 'copy-code': {
         try { await navigator.clipboard.writeText(S.household.invite_code); toast('초대코드를 복사했어요'); }
