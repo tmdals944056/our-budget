@@ -694,7 +694,15 @@ function monthStats(m, w){
   r.rate = r.income ? r.surplus / r.income : null;
   // 자동 이체(청약·적금·생활비·계절비 통장으로 보내는 돈)와, 그걸 빼고 남은 쓸 수 있는 돈
   r.transfer = S.ytx.filter(x => txM(x) === m && x.type === '이체' && mine(x)).reduce((t, x) => t + x.amount, 0);
-  r.left = r.surplus - r.transfer;
+  // 잉여금이 어디로 갔는지: 저축 이체 + 공용 통장에 남은 한도(보낸 돈 − 쓴 돈) + 사용 가능 잔액
+  let shT = 0, shSpend = 0; r.saveT = 0;
+  for (const x of S.ytx) {
+    if (txM(x) !== m || !mine(x)) continue;
+    if (x.type === '이체') { if (sharedOf(x.to_item_id)) shT += x.amount; else r.saveT += x.amount; }
+    else if (x.type === '지출' && sharedOf(expAcct(x))) shSpend += x.amount;
+  }
+  r.shareNet = shT - shSpend;
+  r.left = r.surplus - r.saveT - r.shareNet;   // = 거래내역 표의 사용 가능 잔액
   return r;
 }
 function yearRows(){
@@ -702,10 +710,10 @@ function yearRows(){
   const has = rows.filter(Boolean);
   let tot = null;
   if (has.length) {
-    tot = { income: 0, expense: 0, 정기: 0, 일상: 0, 비정기: 0, transfer: 0, allow: [0, 0] };
-    for (const s of has) { for (const k of ['income', 'expense', '정기', '일상', '비정기', 'transfer']) tot[k] += s[k]; tot.allow[0] += s.allow[0]; tot.allow[1] += s.allow[1]; }
+    tot = { income: 0, expense: 0, 정기: 0, 일상: 0, 비정기: 0, transfer: 0, saveT: 0, shareNet: 0, allow: [0, 0] };
+    for (const s of has) { for (const k of ['income', 'expense', '정기', '일상', '비정기', 'transfer', 'saveT', 'shareNet']) tot[k] += s[k]; tot.allow[0] += s.allow[0]; tot.allow[1] += s.allow[1]; }
     tot.surplus = tot.income - tot.expense;
-    tot.left = tot.surplus - tot.transfer;
+    tot.left = tot.surplus - tot.saveT - tot.shareNet;
     tot.rate = tot.income ? tot.surplus / tot.income : null;
   }
   return { rows, tot };
@@ -1002,7 +1010,6 @@ function viewTx(){
       ${line('t-nat', '고정비', r => r.fixed)}
       ${line('t-nat', '신용카드', r => r.card)}
       ${all.other ? line('t-nat', '기타 지출', r => r.other) : ''}
-      ${line('t-sv', '현금흐름 잉여금', r => r.surplus, true)}
       ${line('t-tr', '자동 이체', r => r.transfer)}
       ${line('t-left', '사용 가능 잔액', r => r.left, true)}
     </tbody></table></div>
@@ -1079,8 +1086,8 @@ function viewYear(){
   const cell = (n, cls = '') => `<td class="${cls} ${isNum(n) && n < 0 ? 'neg' : ''}">${fmt(n)}</td>`;
   const th = (t, bg, ink) => `<th style="background:${bg};color:${ink}">${esc(t)}</th>`;
   const body = rows.map((r, i) => `<tr class="click ${i + 1 === curM() ? 'cur' : ''}" data-act="goto-month" data-m="${i + 1}" title="${i + 1}월 거래내역 보기">
-      <td class="m">${i + 1}월</td>${r ? `${cell(r.income)}${cell(r.정기)}${cell(r.일상)}${cell(r.비정기)}${cell(r.expense)}${cell(r.surplus)}<td>${pct(r.rate)}</td>${cell(r.transfer)}${cell(r.left)}` : '<td></td>'.repeat(9)}</tr>`).join('');
-  const totRow = `<tr class="total"><td class="m" style="background:var(--total)">연간 합계</td>${tot ? `${cell(tot.income)}${cell(tot.정기)}${cell(tot.일상)}${cell(tot.비정기)}${cell(tot.expense)}${cell(tot.surplus)}<td>${pct(tot.rate)}</td>${cell(tot.transfer)}${cell(tot.left)}` : '<td colspan="9"></td>'}</tr>`;
+      <td class="m">${i + 1}월</td>${r ? `${cell(r.income)}${cell(r.정기)}${cell(r.일상)}${cell(r.비정기)}${cell(r.expense)}${cell(r.surplus)}<td>${pct(r.rate)}</td>${cell(r.saveT)}${cell(r.shareNet)}${cell(r.left)}` : '<td></td>'.repeat(10)}</tr>`).join('');
+  const totRow = `<tr class="total"><td class="m" style="background:var(--total)">연간 합계</td>${tot ? `${cell(tot.income)}${cell(tot.정기)}${cell(tot.일상)}${cell(tot.비정기)}${cell(tot.expense)}${cell(tot.surplus)}<td>${pct(tot.rate)}</td>${cell(tot.saveT)}${cell(tot.shareNet)}${cell(tot.left)}` : '<td colspan="10"></td>'}</tr>`;
   return `${sheetHead('📅 연간분석', '올해 우리 집의 수입·지출·잉여금 흐름을 한눈에 살펴봐요.', AUTO_NOTE)}
     ${lookup('year')}
     <div class="cboxes">
@@ -1095,9 +1102,9 @@ function viewYear(){
         <div class="chart-card"><h3>월별 고정비 · 생활비 · 계절비 지출</h3>${legend(natSeries)}${chartB}</div>
       </div></section>
     <section class="sec"><h2>📋 월별 현금흐름 상세</h2><p class="cap">거래내역 입력을 기준으로 자동 집계되며, 아직 입력하지 않은 달은 빈칸으로 표시돼요. 달을 누르면 그달 거래내역으로 가요.</p>
-      <div class="tbl-wrap"><table class="tbl stick"><thead><tr>${th('월', 'var(--head)', 'inherit')}${th('수입', 'var(--b-h)', 'var(--b-ink)')}${th('고정비', 'var(--r-b)', 'var(--r-ink)')}${th('생활비', 'var(--r-b)', 'var(--r-ink)')}${th('계절비', 'var(--r-b)', 'var(--r-ink)')}${th('총지출', 'var(--r-h)', 'var(--r-ink)')}${th('잉여금', 'var(--g-th)', 'var(--g-ink)')}${th('잉여율', 'var(--g-th)', 'var(--g-ink)')}${th('자동 이체', '#E8F2F9', 'var(--b-ink)')}${th('사용 가능 잔액', '#D4F0E0', '#1F6B45')}</tr></thead>
+      <div class="tbl-wrap"><table class="tbl stick"><thead><tr>${th('월', 'var(--head)', 'inherit')}${th('수입', 'var(--b-h)', 'var(--b-ink)')}${th('고정비', 'var(--r-b)', 'var(--r-ink)')}${th('생활비', 'var(--r-b)', 'var(--r-ink)')}${th('계절비', 'var(--r-b)', 'var(--r-ink)')}${th('총지출', 'var(--r-h)', 'var(--r-ink)')}${th('잉여금', 'var(--g-th)', 'var(--g-ink)')}${th('잉여율', 'var(--g-th)', 'var(--g-ink)')}${th('저축 이체', '#E8F2F9', 'var(--b-ink)')}${th('공용 통장 적립', '#FFF4D6', '#7A5A00')}${th('사용 가능 잔액', '#D4F0E0', '#1F6B45')}</tr></thead>
       <tbody>${body}${totRow}</tbody></table></div>
-      <p class="foot">※ 잉여금 = 수입 − 총지출, 잉여율 = 잉여금 ÷ 수입.<br>※ 사용 가능 잔액 = 잉여금 − 자동 이체(청약·적금·생활비·계절비 등으로 보낸 돈).</p></section>`;
+      <p class="foot">※ 잉여금 = 수입 − 총지출, 잉여율 = 잉여금 ÷ 수입.<br>※ 저축 이체 = 청약·적금·투자처럼 공용 통장이 아닌 곳으로 보낸 자동 이체. 공용 통장 적립 = 생활비·계절비 통장으로 보낸 돈 − 그 통장에서 쓴 돈(그달 남은 한도).<br>※ 사용 가능 잔액 = 잉여금 − 저축 이체 − 공용 통장 적립 (거래내역 표의 사용 가능 잔액과 같은 값).</p></section>`;
 }
 
 /* ===== 💰 자산현황 ===== */
