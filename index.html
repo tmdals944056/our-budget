@@ -125,7 +125,8 @@ button{cursor:pointer;background:none;border:0}
 .sum tr:last-child>*{border-bottom:2px solid var(--mid)}
 .sum .t-in th{background:#FAEEFE} .sum .t-out th{background:#D2EAFB} .sum .t-nat th{background:#E8F2F9;padding-left:20px;font-weight:600}
 .sum .t-sv th{background:var(--y-h)}
-.sum .u1 th{background:#B6D7A8} .sum .u1b th{background:#D9EAD3;font-weight:600} .sum .u2 th{background:#FFD966} .sum .u2b th{background:#FFF2CC;font-weight:600}
+.sum .u1 th{background:#B6D7A8} .sum .u2 th{background:#FFD966} .sum .t-fx th{background:#E8F2F9}
+.fx-tag{display:inline-block;margin-left:6px;padding:0 5px;font-size:10.5px;font-weight:750;color:var(--b-ink);background:var(--b-h);border-radius:3px;vertical-align:1px}
 .sum .gap td,.sum .gap th{border:0;background:#fff;padding:4px}
 
 /* 월간 지출 한눈에 */
@@ -236,6 +237,10 @@ button{cursor:pointer;background:none;border:0}
 .agrid .empty-g{color:#9AA0A6;text-align:left;padding:0 8px;background:#fff}
 
 /* 설정 */
+.settabs{display:flex;gap:0;margin-top:16px;border-bottom:2px solid var(--strong);overflow-x:auto}
+.settabs button{padding:9px 16px;font-weight:700;font-size:14px;color:var(--mid);border:1px solid transparent;border-bottom:0;white-space:nowrap;margin-bottom:-2px}
+.settabs button.on{color:#000;background:#fff;border-color:var(--strong);border-bottom:2px solid #fff;font-weight:800}
+.settabs button:not(.on):hover{color:var(--ink);background:var(--cell)}
 .set-note{background:var(--cell);border-top:1px solid var(--mid);border-bottom:1px solid var(--mid);font-size:12.5px;padding:10px 12px;margin-top:16px;line-height:1.7}
 .set-grid{margin-top:16px;columns:3 300px;column-gap:20px}
 .set-grid>.card{break-inside:avoid;margin-bottom:24px;display:block}
@@ -356,7 +361,7 @@ button{cursor:pointer;background:none;border:0}
 .ir select{width:100%;height:32px;border:1px solid var(--line2);border-radius:4px;padding:0 4px;font-size:13px;background:#fff}
 .ir .am{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
 .ir .st{font-size:11px;font-weight:700;text-align:center;padding:2px 4px;border-radius:3px}
-.st.learned{background:var(--g-th);color:var(--g-ink)} .st.rule{background:var(--b-h);color:var(--b-ink)} .st.none{background:var(--y-h);color:var(--y-ink)} .st.dup,.st.cancel{background:var(--cell);color:var(--mid)}
+.st.learned{background:var(--g-th);color:var(--g-ink)} .st.rule{background:var(--b-h);color:var(--b-ink)} .st.none{background:var(--y-h);color:var(--y-ink)} .st.dup,.st.cancel,.st.fixed{background:var(--cell);color:var(--mid)}
 .ir.off{opacity:.45}
 .ir.need{background:#FFFCEB}
 @media (max-width:759px){
@@ -494,7 +499,7 @@ function toast(m){ const t = $('#toast'); t.textContent = m; t.classList.add('sh
 const S = {
   session: null, view: 'boot', authMode: 'login', authNotice: '',
   member: null, household: null, members: [], settings: null, goals: null,
-  accounts: [], categories: [], fixed: [], items: [], mrules: new Map(),
+  accounts: [], categories: [], fixed: [], items: [], mrules: new Map(), fexp: [], setTab: store.get('settab') || 'basic',
   ytx: [], vals: new Map(), prevVals: new Map(), loadedYear: null,
   balances: {}, prevCardUse: {},
   ym: todayStr().slice(0, 7), tab: store.get('tab') || 'home',
@@ -543,6 +548,7 @@ async function loadBase(){
     q(sb.from('fixed_items').select('*').order('sort').order('created_at')),
     q(sb.from('asset_items').select('*').order('sort').order('name')),
   ]);
+  try { S.fexp = await q(sb.from('fixed_expenses').select('*').order('sort').order('created_at')); } catch { S.fexp = []; }
   let st = settings;
   if (!st) {
     st = { user1: members[0]?.display_name || '사용자1', user2: members[1]?.display_name || null };
@@ -574,8 +580,9 @@ async function loadYear(){
   for (const b of bal || []) S.balances[b.account_id] = num(b.balance);
   S.loadedYear = y;
 }
+async function postFixed(){ try { return num(await q(sb.rpc('post_fixed_expenses'))); } catch { return 0; } }
 async function refresh(all = false){
-  try { if (all) await loadBase(); await loadYear(); }
+  try { if (all) { await loadBase(); await postFixed(); } await loadYear(); }
   catch (e) { toast(errMsg(e)); }
   render();
 }
@@ -584,10 +591,11 @@ async function refresh(all = false){
 function monthStats(m){
   const [u1, u2] = users();
   const list = S.ytx.filter(x => txM(x) === m && x.type !== '이체');
-  const r = { n: list.length, income: 0, expense: 0, 정기: 0, 일상: 0, 비정기: 0, allow: [0, 0], byCat: new Map(), byNat: { 정기: new Map(), 일상: new Map(), 비정기: new Map() } };
+  const r = { n: list.length, income: 0, expense: 0, 정기: 0, 일상: 0, 비정기: 0, allow: [0, 0], fixed: 0, byCat: new Map(), byNat: { 정기: new Map(), 일상: new Map(), 비정기: new Map() } };
   for (const x of list) {
     if (x.type === '수입') { r.income += x.amount; continue; }
     r.expense += x.amount;
+    if (x.fixed_expense_id) r.fixed += x.amount;
     const nat = NATURES.includes(x.nature) ? x.nature : '일상';
     r[nat] += x.amount;
     const k = x.category_id || 'none';
@@ -830,7 +838,6 @@ function txTitle(x){
 function viewTx(){
   const m = curM(), s = monthStats(m), [u1, u2] = users(), st = S.settings || {};
   const list = txSorted(m);
-  const rem = (allow, used) => isNum(allow) ? fmt(num(allow) - used) : '<span style="color:#9AA0A6">월 용돈 미설정</span>';
   const summary = `<table class="tbl sum"><tbody>
       <tr class="t-in"><th>총수입</th><td>${won(s.income)}</td></tr>
       <tr class="t-out"><th>총지출</th><td>${won(s.expense)}</td></tr>
@@ -839,10 +846,8 @@ function viewTx(){
     </tbody></table>`;
   const allow = `<table class="tbl sum"><tbody>
       <tr class="u1"><th>${esc(u1)} 용돈</th><td>${won(s.allow[0])}</td></tr>
-      <tr class="u1b"><th>└ ${esc(u1)} 용돈 잔액</th><td>${rem(st.allowance1, s.allow[0])}</td></tr>
-      ${u2 ? `<tr class="u2"><th>${esc(u2)} 용돈</th><td>${won(s.allow[1])}</td></tr>
-      <tr class="u2b"><th>└ ${esc(u2)} 용돈 잔액</th><td>${rem(st.allowance2, s.allow[1])}</td></tr>` : ''}
-    </tbody></table><p class="foot">용돈 = 카테고리 '용돈'으로 쓴 돈, 잔액 = 설정의 월 용돈 − 쓴 돈</p>`;
+      ${u2 ? `<tr class="u2"><th>${esc(u2)} 용돈</th><td>${won(s.allow[1])}</td></tr>` : ''}
+    </tbody></table>`;
 
   const natTot = s.expense;
   const natPanel = `<div class="panel"><h3>지출성격 비중</h3><div class="pcap">정기 · 일상 · 비정기</div>
@@ -866,7 +871,7 @@ function viewTx(){
     return `<tr class="${mv ? 'mv' : ''}" data-act="edit-tx" data-id="${x.id}" style="cursor:pointer">
       <td class="m">${txM(x)}월</td><td>${Number(x.tx_date.slice(5, 7))}/${Number(x.tx_date.slice(8, 10))} (${WD[new Date(x.tx_date + 'T00:00:00').getDay()]})</td>
       <td>${esc(x.who)}</td><td>${natCell(x)}</td><td>${mv ? '통장 이동' : esc(c?.name || '분류 없음')}</td>
-      <td style="white-space:normal;min-width:120px">${esc(txTitle(x))}</td><td class="tamt">${won(x.amount)}</td>
+      <td style="white-space:normal;min-width:120px">${esc(txTitle(x))}${x.fixed_expense_id ? '<span class="fx-tag">고정</span>' : ''}</td><td class="tamt">${won(x.amount)}</td>
       <td>${esc(payName(x))}</td><td style="white-space:normal;min-width:100px">${esc(x.memo && x.detail ? x.memo : '')}</td></tr>`;
   }).join('');
   let lastDay = '';
@@ -876,7 +881,7 @@ function viewTx(){
     const sep = day !== lastDay ? `<div class="daysep">${Number(day.slice(5, 7))}월 ${Number(day.slice(8, 10))}일 ${WD[new Date(day + 'T00:00:00').getDay()]}요일</div>` : '';
     lastDay = day;
     return `${sep}<button class="txr ${mv ? 'mv' : ''}" data-act="edit-tx" data-id="${x.id}">
-      <span class="t">${esc(txTitle(x))}</span><span class="a ${x.type === '수입' ? 'in' : ''}">${x.type === '수입' ? '+' : ''}${won(x.amount)}</span>
+      <span class="t">${esc(txTitle(x))}${x.fixed_expense_id ? '<span class="fx-tag">고정</span>' : ''}</span><span class="a ${x.type === '수입' ? 'in' : ''}">${x.type === '수입' ? '+' : ''}${won(x.amount)}</span>
       <span class="s"><span>${natCell(x)}</span><span>${mv ? '통장 이동' : esc(c?.name || '분류 없음')}</span><span>${esc(x.who)}</span>${payName(x) ? `<span>${esc(payName(x))}</span>` : ''}${x.memo && x.detail ? `<span>${esc(x.memo)}</span>` : ''}</span></button>`;
   }).join('');
   const listHtml = list.length ? `<div class="tbl-wrap txt-wrap"><table class="tbl txt"><thead><tr><th>월</th><th>날짜</th><th>사용자</th><th>거래성격</th><th>카테고리</th><th>상세</th><th>금액</th><th>결제수단</th><th>메모</th></tr></thead><tbody>${tableRows}</tbody></table></div><div class="txl">${cardRows}</div>`
@@ -1053,43 +1058,38 @@ function viewSettings(){
       <button class="add-row" data-act="item-add" data-grp="${esc(gr.k)}">+ 항목 추가</button></div>`;
   };
   const me = S.member, hh = S.household;
-  return `${sheetHead(`⚙️ ${esc(u1)}${u2 ? 'ㆍ' + esc(u2) : ''}네 가계부 설정`)}
+  const tabs = [['basic', '기본 정보'], ['fixed', '고정 지출'], ['assets', '자산 목록'], ['account', '가계부 · 계정']];
+  const tab = tabs.some(t => t[0] === S.setTab) ? S.setTab : 'basic';
+  let body = '';
+  if (tab === 'basic') body = `
     <div class="set-note">노란색 칸만 고치면 돼요. 고치고 칸을 벗어나면 바로 저장돼요.<br>사용자·카테고리·결제수단 이름을 바꾸면 이미 쓴 거래내역에도 같이 반영돼요.</div>
-    <section class="sec"><h2>1. 기본 정보 셋팅</h2>
-      <div class="set-grid">
-        <div class="card"><h3>① 사용자 설정</h3>
-          <table class="stbl"><thead><tr><th>사용자</th></tr></thead><tbody>
-            <tr><td><input class="yin" data-set="user1" value="${esc(u1)}" aria-label="사용자 1"></td></tr>
-            <tr><td><input class="yin" data-set="user2" value="${esc(u2 || '')}" placeholder="혼자 쓰면 비워 두기" aria-label="사용자 2"></td></tr>
-          </tbody></table></div>
-        <div class="card"><h3>② 카테고리 설정</h3><p class="cdesc">🚨 같은 이름은 쓸 수 없어요. 거래가 있는 카테고리를 지우면 숨김으로 바뀌어요.</p>${catTable('수입')}${catTable('지출')}</div>
-        <div class="card"><h3>③ 결제수단 설정</h3>
-          <table class="stbl"><thead><tr><th colspan="2">결제수단</th></tr></thead><tbody>${pays.map((p, i) => `<tr><td><input class="yin" data-pay="${i}" value="${esc(p)}" aria-label="결제수단 이름"></td><td class="act"><button data-act="pay-del" data-i="${i}" aria-label="${esc(p)} 지우기">✕</button></td></tr>`).join('')}</tbody></table>
-          <button class="add-row" data-act="pay-add">+ 결제수단 추가</button></div>
-      
-        <div class="card"><h3>④ 용돈 설정(月)</h3>
-          <table class="stbl"><thead><tr><th>사용자</th><th>월 용돈</th></tr></thead><tbody>
-            <tr><td class="lbl">${esc(u1)}</td><td>${money('allowance1', st.allowance1, 'set')}</td></tr>
-            ${u2 ? `<tr><td class="lbl">${esc(u2)}</td><td>${money('allowance2', st.allowance2, 'set')}</td></tr>` : ''}
-          </tbody></table><p class="cdesc">거래내역의 '용돈 잔액' = 월 용돈 − 그달 카테고리 '용돈' 지출</p></div>
-        <div class="card"><h3>⑤ ${y}년 목표금액 설정</h3>
-          <table class="stbl"><thead><tr><th>구분</th><th>목표금액</th></tr></thead><tbody>
-            <tr><td class="lbl">순자산</td><td>${money('goal_net', g.goal_net, 'goal')}</td></tr>
-            <tr><td class="lbl">실질 자산증가</td><td>${money('goal_real', g.goal_real, 'goal')}</td></tr>
-          </tbody></table><p class="cdesc">※ 순자산: 총자산에서 부채를 뺀 금액<br>※ 실질 자산증가: 부동산 시세 변동을 뺀 자산 증가액 (금융자산 운용수익·부채 감소분 포함)</p></div>
-        <div class="card"><h3>⑥ ${y - 1}년 12월 자산 (선택 입력)</h3>${prevMsg}
-          <table class="stbl"><thead><tr><th>구분</th><th>금액</th></tr></thead><tbody>
-            <tr><td class="lbl">총자산</td><td>${money('prev_total', g.prev_total, 'goal')}</td></tr>
-            <tr><td class="lbl">금융자산</td><td>${money('prev_fin', g.prev_fin, 'goal')}</td></tr>
-            <tr><td class="lbl">총부채</td><td>${money('prev_debt', g.prev_debt, 'goal')}</td></tr>
-          </tbody></table><p class="cdesc">※ 총자산: 부동산·예금·주식 등 모든 자산의 합계 · 금융자산: 현금·저축·투자·연금 합계 (부동산 제외) · 총부채: 대출 합계</p></div>
-      </div></section>
-    <section class="sec"><h2>2. 자산 목록 셋팅</h2><p class="cap">자산현황 표에 나오는 항목이에요. ✅ 같은 이름은 쓸 수 없어요. 항목을 지우면 그 항목의 월말 잔액 기록도 같이 지워져요.</p>
-      <div class="agroups">${GRP.map(groupCard).join('')}</div></section>
-    <section class="sec"><h2>3. 고정 항목</h2><p class="cap">월급 분배·자동이체·카드 고정비 목록이에요. 금액을 확인하고 기록하면 거래내역에 들어가요.</p>
-      <div style="margin-top:10px"><button class="btn ghost" data-act="tab" data-tab="fixed">📌 고정 항목 열기</button></div></section>
-    <section class="sec"><h2>4. 가계부 · 계정</h2>
-      <div style="margin-top:8px;border-top:2px solid var(--mid)">
+    <div class="set-grid">
+      <div class="card"><h3>① 사용자 설정</h3>
+        <table class="stbl"><thead><tr><th>사용자</th></tr></thead><tbody>
+          <tr><td><input class="yin" data-set="user1" value="${esc(u1)}" aria-label="사용자 1"></td></tr>
+          <tr><td><input class="yin" data-set="user2" value="${esc(u2 || '')}" placeholder="혼자 쓰면 비워 두기" aria-label="사용자 2"></td></tr>
+        </tbody></table></div>
+      <div class="card"><h3>② 카테고리 설정</h3><p class="cdesc">🚨 같은 이름은 쓸 수 없어요. 거래가 있는 카테고리를 지우면 숨김으로 바뀌어요.</p>${catTable('수입')}${catTable('지출')}</div>
+      <div class="card"><h3>③ 결제수단 설정</h3>
+        <table class="stbl"><thead><tr><th colspan="2">결제수단</th></tr></thead><tbody>${pays.map((p, i) => `<tr><td><input class="yin" data-pay="${i}" value="${esc(p)}" aria-label="결제수단 이름"></td><td class="act"><button data-act="pay-del" data-i="${i}" aria-label="${esc(p)} 지우기">✕</button></td></tr>`).join('')}</tbody></table>
+        <button class="add-row" data-act="pay-add">+ 결제수단 추가</button></div>
+      <div class="card"><h3>④ ${y}년 목표금액 설정</h3>
+        <table class="stbl"><thead><tr><th>구분</th><th>목표금액</th></tr></thead><tbody>
+          <tr><td class="lbl">순자산</td><td>${money('goal_net', g.goal_net, 'goal')}</td></tr>
+          <tr><td class="lbl">실질 자산증가</td><td>${money('goal_real', g.goal_real, 'goal')}</td></tr>
+        </tbody></table><p class="cdesc">※ 순자산: 총자산에서 부채를 뺀 금액<br>※ 실질 자산증가: 부동산 시세 변동을 뺀 자산 증가액 (금융자산 운용수익·부채 감소분 포함)</p></div>
+      <div class="card"><h3>⑤ ${y - 1}년 12월 자산 (선택 입력)</h3>${prevMsg}
+        <table class="stbl"><thead><tr><th>구분</th><th>금액</th></tr></thead><tbody>
+          <tr><td class="lbl">총자산</td><td>${money('prev_total', g.prev_total, 'goal')}</td></tr>
+          <tr><td class="lbl">금융자산</td><td>${money('prev_fin', g.prev_fin, 'goal')}</td></tr>
+          <tr><td class="lbl">총부채</td><td>${money('prev_debt', g.prev_debt, 'goal')}</td></tr>
+        </tbody></table><p class="cdesc">※ 총자산: 부동산·예금·주식 등 모든 자산의 합계 · 금융자산: 현금·저축·투자·연금 합계 (부동산 제외) · 총부채: 대출 합계</p></div>
+    </div>`;
+  else if (tab === 'fixed') body = viewFixedExpenses();
+  else if (tab === 'assets') body = `<p class="cap" style="margin-top:16px">자산현황 표에 나오는 항목이에요. ✅ 같은 이름은 쓸 수 없어요. 항목을 지우면 그 항목의 월말 잔액 기록도 같이 지워져요.</p>
+      <div class="agroups">${GRP.map(groupCard).join('')}</div>`;
+  else body = `
+      <div style="margin-top:16px;border-top:2px solid var(--mid)">
         <div class="kv"><span>가계부 이름</span><b>${esc(hh?.name)}</b><button class="link" data-act="hh-rename">바꾸기</button></div>
         <div class="kv"><span>초대코드</span><b class="code">${esc(hh?.invite_code)}</b><button class="link" data-act="copy-code">복사</button></div>
         <div class="kv"><span>함께 쓰는 계정</span><b>${S.members.map(m => esc(m.display_name)).join(', ')}</b><span></span></div>
@@ -1097,7 +1097,39 @@ function viewSettings(){
         <div class="kv"><span>로그인 이메일</span><b>${esc(S.session?.user?.email || '')}</b><span></span></div>
         <div class="kv"><span>비밀번호</span><b>••••••</b><button class="link" data-act="pw-open">바꾸기</button></div>
       </div>
-      <div style="margin-top:16px"><button class="btn ghost" data-act="logout">로그아웃</button></div></section>`;
+      <div style="margin-top:16px"><button class="btn ghost" data-act="logout">로그아웃</button></div>`;
+  return `${sheetHead(`⚙️ ${esc(u1)}${u2 ? 'ㆍ' + esc(u2) : ''}네 가계부 설정`)}
+    <div class="settabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-act="settab" data-v="${k}">${l}</button>`).join('')}</div>
+    ${body}`;
+}
+
+/* ===== 📌 고정 지출 (설정 탭) ===== */
+const realYm = () => todayStr().slice(0, 7);
+function fixedPostedThisMonth(fid){
+  const ym = realYm();
+  return S.loadedYear === Number(ym.slice(0, 4)) ? S.ytx.find(x => x.fixed_expense_id === fid && x.tx_date.slice(0, 7) === ym) : null;
+}
+function viewFixedExpenses(){
+  const list = S.fexp || [];
+  const on = list.filter(f => f.active && (!f.end_ym || f.end_ym.slice(0, 7) >= realYm()));
+  const total = on.reduce((t, f) => t + num(f.amount), 0);
+  const ym = realYm();
+  const status = f => {
+    if (!f.active) return '<span class="pill">중지</span>';
+    if (f.start_ym.slice(0, 7) > ym) return `<span class="pill">${Number(f.start_ym.slice(5, 7))}월부터</span>`;
+    if (f.end_ym && f.end_ym.slice(0, 7) < ym) return '<span class="pill">끝남</span>';
+    return fixedPostedThisMonth(f.id) ? '<span class="done-tag">이번 달 반영됨</span>' : '<span class="pill">이번 달 빠짐</span>';
+  };
+  const rows = list.map(f => `<button class="srow ${f.active ? '' : 'off'}" data-act="ed-open" data-t="fixed_expenses" data-id="${f.id}">
+      <span><b style="font-weight:700">${esc(f.name)}</b>${status(f)}
+        <span class="sub" style="display:block;font-size:12px;color:var(--mid)">${esc(cat(f.category_id)?.name || '카테고리 없음')} · 매월 ${dayTag(f.day_of_month) || '1일'} · ${esc(f.who)}${f.pay_method ? ' · ' + esc(f.pay_method) : ''}${f.memo ? ' · ' + esc(f.memo) : ''}</span></span>
+      <span class="num" style="font-weight:750">${won(f.amount)}</span></button>`).join('');
+  return `<p class="cap" style="margin-top:16px">매달 나가는 고정 지출이에요. 그달 가계부를 처음 열 때 그달 거래내역에 거래성격 '정기'로 자동으로 들어가요.</p>
+    <div class="imp-sum" style="margin-top:12px"><span>매월 고정 지출 합계 <b>${won(total)}원</b></span><span>사용 중 ${on.length}개</span></div>
+    <div class="page" style="margin-top:0">${rows || '<p class="hint" style="padding:14px">아직 없어요. 아래 버튼으로 추가하세요.</p>'}</div>
+    <div style="margin-top:10px"><button class="btn primary sm" data-act="ed-new" data-t="fixed_expenses">+ 고정 지출 추가</button></div>
+    <p class="foot">※ 거래내역에서 지우면 그달만 빠지고, 다음 달부터는 계속 들어가요.<br>※ 금액을 바꾸면 다음 달부터 바뀐 금액으로 들어가요. 이번 달 것도 바꿀지 저장할 때 물어봐요.<br>※ 카드로 결제되는 고정비(관리비·핸드폰·구독 등)는 카드 명세서로 들어오니 넣지 않아도 돼요. 넣어 두면 명세서 불러올 때 같은 달·같은 금액은 자동으로 빼요.<br>※ 적금·청약·통장끼리 옮기는 돈은 지출이 아니라서 넣지 않아요.</p>
+    <p class="hint">예전에 만든 통장 이동 목록(월급 분배·카드값 이체)은 <button class="link" data-act="tab" data-tab="fixed">여기</button>에 있어요.</p>`;
 }
 
 /* ===== 📌 고정 항목 (예전 기능 유지) ===== */
@@ -1142,10 +1174,10 @@ function viewFixed(){
   const gnames = [...new Set(S.fixed.map(f => f.group_name))];
   const fixRows = gnames.map(gname => `<div class="sub-h">${esc(gname)}</div>` + S.fixed.filter(f => f.group_name === gname).map(f => `<button class="srow ${f.active ? '' : 'off'}" data-act="ed-open" data-t="fixed_items" data-id="${f.id}"><span>${esc(f.name)}<span class="pill">${f.type}</span>${f.active ? '' : '<span class="pill">숨김</span>'}</span><span class="num">${f.amount ? won(f.amount) : '그때 입력'}</span></button>`).join('')).join('');
   return `<button class="back" data-act="tab" data-tab="settings">‹ 설정으로</button>
-    ${sheetHead(`📌 ${curM()}월 고정 항목`, '금액을 확인하고 기록을 누르면 그달 거래내역에 들어가요. 지출은 거래성격 \'정기\'로 들어가요.')}
+    ${sheetHead(`🔁 ${curM()}월 통장 이동 목록`, '월급 분배·카드값 이체처럼 통장끼리 옮기는 돈이에요. 기록해도 수입·지출 합계에는 들어가지 않아요. 매달 나가는 지출은 설정 > 고정 지출에서 관리해요.')}
     ${lookup('month')}
     ${groups || '<div class="empty-box">고정 항목이 없어요.</div>'}
-    <section class="sec"><div class="sec-h"><span>고정 항목 고치기</span><button class="btn ghost sm" data-act="ed-new" data-t="fixed_items">+ 추가</button></div><div class="page">${fixRows || '<p class="hint" style="padding:12px">없음</p>'}</div></section>
+    <section class="sec"><div class="sec-h"><span>목록 고치기</span><button class="btn ghost sm" data-act="ed-new" data-t="fixed_items">+ 추가</button></div><div class="page">${fixRows || '<p class="hint" style="padding:12px">없음</p>'}</div></section>
     <section class="sec"><div class="sec-h"><span>통장·카드</span><button class="btn ghost sm" data-act="ed-new" data-t="accounts">+ 추가</button></div><div class="page">${accRows}</div>
       <p class="hint">고정 항목의 보내는·받는 통장으로 쓰는 목록이에요.</p></section>`;
 }
@@ -1251,7 +1283,7 @@ function defaultDate(){
 }
 function openEntry(tx){
   if (tx && tx.type === '이체') { openTransfer(tx); return; }
-  if (tx) E = { id: tx.id, nature: tx.type === '수입' ? '수입' : (NATURES.includes(tx.nature) ? tx.nature : '일상'), amount: tx.amount, date: tx.tx_date, category_id: tx.category_id, who: tx.who, detail: tx.detail ?? (tx.memo || ''), memo: tx.detail ? (tx.memo || '') : '', pay: tx.pay_method || '', fixed: !!tx.fixed_item_id, oldMemoAsDetail: !tx.detail && !!tx.memo };
+  if (tx) E = { id: tx.id, nature: tx.type === '수입' ? '수입' : (NATURES.includes(tx.nature) ? tx.nature : '일상'), amount: tx.amount, date: tx.tx_date, category_id: tx.category_id, who: tx.who, detail: tx.detail ?? (tx.memo || ''), memo: tx.detail ? (tx.memo || '') : '', pay: tx.pay_method || '', fixed: !!tx.fixed_item_id, fixedExp: !!tx.fixed_expense_id, oldMemoAsDetail: !tx.detail && !!tx.memo };
   else E = { id: null, nature: store.get('nature') || '일상', amount: 0, date: defaultDate(), category_id: null, who: myUser(), detail: '', memo: '', pay: store.get('pay') || '' };
   if (E.nature === '수입' && !tx) E.nature = '일상';
   openSheet(E.id ? '거래 고치기' : '거래 입력', '');
@@ -1579,6 +1611,14 @@ function buildImport(parsed){
     const k = r.date + '|' + r.amount;
     if (have.get(k)) { have.set(k, have.get(k) - 1); r.include = false; r.reason = 'dup'; }
   }
+  // 고정 지출로 이미 들어간 것과 같은 달·같은 금액이면 빼요
+  const fx = new Map();
+  for (const x of S.ytx) if (x.fixed_expense_id) { const k = x.tx_date.slice(0, 7) + '|' + x.amount; fx.set(k, (fx.get(k) || 0) + 1); }
+  for (const r of rows) {
+    if (!r.include) continue;
+    const k = r.date.slice(0, 7) + '|' + r.amount;
+    if (fx.get(k)) { fx.set(k, fx.get(k) - 1); r.include = false; r.reason = 'fixed'; }
+  }
   const pay = guessPay(parsed.hint);
   return { rows, pay, who: whoForPay(pay), fileName: parsed.fileName };
 }
@@ -1599,7 +1639,7 @@ function renderImport(){
   const months = [...new Set(IMP.rows.map(r => r.date.slice(0, 7)))].sort();
   const count = k => IMP.rows.filter(r => r.reason === k).length;
   const need = IMP.rows.filter(r => r.include && r.how === 'none').length;
-  const label = { learned: '전에 고른 대로', rule: '자동 분류', none: '확인 필요', dup: '이미 입력됨', cancel: '취소된 결제' };
+  const label = { learned: '전에 고른 대로', rule: '자동 분류', none: '확인 필요', dup: '이미 입력됨', cancel: '취소된 결제', fixed: '고정 지출과 같음' };
   const rowHtml = r => {
     const tag = r.reason || r.how;
     return `<div class="ir ${r.include ? '' : 'off'} ${r.include && r.how === 'none' ? 'need' : ''}">
@@ -1618,7 +1658,7 @@ function renderImport(){
       <button class="btn ghost sm" data-act="imp-open" style="margin-left:auto">다른 파일</button>
     </div>
     <div class="imp-sum"><span>${esc(IMP.fileName)}</span><span>${months.map(m => Number(m.slice(5)) + '월').join('·')} · 전체 <b>${IMP.rows.length}건</b></span>
-      ${count('dup') ? `<span>이미 입력된 ${count('dup')}건 뺌</span>` : ''}${count('cancel') ? `<span>취소된 결제 ${count('cancel')}건 뺌</span>` : ''}
+      ${count('dup') ? `<span>이미 입력된 ${count('dup')}건 뺌</span>` : ''}${count('fixed') ? `<span>고정 지출과 같은 ${count('fixed')}건 뺌</span>` : ''}${count('cancel') ? `<span>취소된 결제 ${count('cancel')}건 뺌</span>` : ''}
       ${need ? `<span style="color:var(--y-ink);font-weight:700">노란 줄 ${need}건은 카테고리를 확인해 주세요</span>` : ''}</div>
     <div class="ir head"><span></span><span>날짜</span><span>상세 (가맹점)</span><span style="text-align:right">금액</span><span>카테고리</span><span>거래성격</span><span style="text-align:center">상태</span></div>
     ${IMP.rows.map(rowHtml).join('')}
@@ -1658,6 +1698,20 @@ function specFor(t){
   const who = whoOptions().map(v => [v, v]);
   const accOpts = [['', '(없음)'], ...S.accounts.map(a => [a.id, a.name + (a.active ? '' : ' (숨김)')])];
   const catOpts = [['', '(없음)'], ...S.categories.map(c => [c.id, `${c.type}: ${c.name}`])];
+  if (t === 'fixed_expenses') {
+    const pays = [...(S.settings?.pay_methods || [])];
+    return [
+      { k: 'name', label: '항목 이름', type: 'text', req: true, hint: '예: 엄마께 보험비, 승민 용돈' },
+      { k: 'category_id', label: '카테고리', type: 'select', req: true, opts: [['', '(고르기)'], ...S.categories.filter(c => c.type === '지출' && c.active).map(c => [c.id, c.name])] },
+      { k: 'amount', label: '매월 금액', type: 'money', req: true },
+      { k: 'day_of_month', label: '매월 날짜 (1~31, 31은 말일)', type: 'number', hint: '비워 두면 1일로 들어가요.' },
+      { k: 'who', label: '사용자', type: 'select', opts: who },
+      { k: 'pay_method', label: '결제수단', type: 'select', opts: [['', '(없음)'], ...pays.map(p => [p, p])] },
+      { k: 'memo', label: '메모', type: 'text' },
+      { k: 'start_ym', label: '시작 월', type: 'month', hint: '이 달부터 매달 들어가요.' },
+      { k: 'active', label: '매월 반영하기', type: 'toggle' },
+    ];
+  }
   if (t === 'accounts') return [
     { k: 'name', label: '이름', type: 'text', req: true },
     { k: 'kind', label: '종류', type: 'select', opts: KINDS.map(v => [v, v]) },
@@ -1686,6 +1740,7 @@ function specFor(t){
 function defaultsFor(t){
   const next = list => (list.reduce((m, x) => Math.max(m, x.sort || 0), 0) + 10);
   if (t === 'accounts') return { kind: '기타', owner: myUser(), sort: next(S.accounts), active: true };
+  if (t === 'fixed_expenses') return { who: myUser(), pay_method: (S.settings?.pay_methods || []).includes('계좌이체') ? '계좌이체' : null, start_ym: realYm() + '-01', sort: next(S.fexp || []), active: true };
   return { group_name: '말일 분배', type: '이체', who: myUser(), sort: next(S.fixed), active: true };
 }
 function renderField(f, v){
@@ -1698,6 +1753,7 @@ function renderField(f, v){
   }
   if (f.type === 'money') return `<label class="fld"><span>${esc(f.label)}</span><input name="${f.k}" inputmode="numeric" autocomplete="off" data-money value="${v === null || v === undefined || v === '' ? '' : won(v)}">${hint}</label>`;
   if (f.type === 'number') return `<label class="fld"><span>${esc(f.label)}</span><input name="${f.k}" type="number" step="any" inputmode="decimal" value="${v ?? ''}">${hint}</label>`;
+  if (f.type === 'month') return `<label class="fld"><span>${esc(f.label)}</span><input name="${f.k}" type="month" value="${v ? String(v).slice(0, 7) : ''}">${hint}</label>`;
   const listId = f.list ? `dl-${f.k}` : '';
   return `<label class="fld"><span>${esc(f.label)}</span><input name="${f.k}" value="${esc(v ?? '')}" ${listId ? `list="${listId}"` : ''}>${hint}</label>` +
     (f.list ? `<datalist id="${listId}">${f.list.map(x => `<option value="${esc(x)}">`).join('')}</datalist>` : '');
@@ -1710,12 +1766,13 @@ function readForm(spec, form){
     if (f.type === 'toggle') o[f.k] = el.checked;
     else if (f.type === 'money') o[f.k] = v.trim() === '' ? null : parseMoney(v);
     else if (f.type === 'number') o[f.k] = v.trim() === '' ? null : Number(v);
+    else if (f.type === 'month') o[f.k] = /^\d{4}-\d{2}$/.test(v) ? v + '-01' : null;
     else if (f.type === 'select') o[f.k] = v === '' ? null : v;
     else o[f.k] = v.trim() === '' ? null : v.trim();
   }
   return o;
 }
-const TITLES = { accounts: '통장·카드', fixed_items: '고정 항목' };
+const TITLES = { accounts: '통장·카드', fixed_items: '통장 이동 항목', fixed_expenses: '고정 지출' };
 function openEditor(t, row){
   ED = { t, id: row?.id || null };
   const spec = specFor(t), vals = row || defaultsFor(t);
@@ -1728,6 +1785,12 @@ async function saveEditor(form){
   for (const f of spec) if (f.req && !o[f.k]) return err(`${f.label}을(를) 넣어 주세요.`);
   if (ED.t === 'accounts') { o.owner = o.owner || '공동'; o.kind = o.kind || '기타'; }
   if (o.sort === null) o.sort = 0;
+  if (ED.t === 'fixed_expenses') {
+    if (!(o.amount > 0)) return err('매월 금액을 넣어 주세요.');
+    if (o.day_of_month !== null && !(o.day_of_month >= 1 && o.day_of_month <= 31 && Number.isInteger(o.day_of_month))) return err('날짜는 1~31 사이로 넣어 주세요.');
+    if (!o.start_ym) o.start_ym = realYm() + '-01';
+    o.who = o.who || '공동';
+  }
   if (ED.t === 'fixed_items') {
     if (o.day_of_month !== null && !(o.day_of_month >= 1 && o.day_of_month <= 31)) return err('날짜는 1~31 사이로 넣어 주세요.');
     if (o.amount !== null && o.amount <= 0) o.amount = null;
@@ -1738,15 +1801,29 @@ async function saveEditor(form){
     o.who = o.who || '공동';
   }
   const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+  const before = ED.t === 'fixed_expenses' && ED.id ? (S.fexp || []).find(f => f.id === ED.id) : null;
   try {
     if (ED.id) await q(sb.from(ED.t).update(o).eq('id', ED.id));
     else await q(sb.from(ED.t).insert(o));
   } catch (e) { btn.disabled = false; return err(errMsg(e)); }
-  closeSheet(); toast('저장했어요');
+  let msg = '저장했어요';
+  if (before) {
+    const posted = fixedPostedThisMonth(before.id);
+    const changed = ['name', 'category_id', 'amount', 'day_of_month', 'who', 'pay_method', 'memo'].some(k => (before[k] ?? null) !== (o[k] ?? null) && !(k === 'amount' && num(before[k]) === num(o[k])));
+    if (posted && changed && confirm('이번 달 거래내역에 이미 들어간 것도 바꾼 내용으로 고칠까요?\n취소를 누르면 다음 달부터 바뀌어요.')) {
+      const [, , last] = monthRange(posted.tx_date.slice(0, 7));
+      try {
+        await q(sb.from('transactions').update({ amount: o.amount, category_id: o.category_id, who: o.who, pay_method: o.pay_method, detail: o.name, memo: o.memo,
+          tx_date: `${posted.tx_date.slice(0, 7)}-${pad(Math.min(o.day_of_month || 1, last))}` }).eq('id', posted.id));
+        msg = '저장했어요. 이번 달 거래내역도 고쳤어요';
+      } catch (e) { msg = '저장했어요. 이번 달 거래내역은 못 고쳤어요: ' + errMsg(e); }
+    }
+  }
+  closeSheet(); toast(msg);
   await refresh(true);
 }
 async function deleteEditor(){
-  const warn = { accounts: '이 통장을 지울까요? 안 쓰는 통장이면 "목록에 보이기"를 끄는 걸 권해요.', fixed_items: '이 고정 항목을 지울까요? 이미 남긴 기록은 그대로 있어요.' }[ED.t];
+  const warn = { accounts: '이 통장을 지울까요? 안 쓰는 통장이면 "목록에 보이기"를 끄는 걸 권해요.', fixed_items: '이 항목을 지울까요? 이미 남긴 기록은 그대로 있어요.', fixed_expenses: '이 고정 지출을 지울까요?\n다음 달부터 안 들어가고, 이미 거래내역에 들어간 달은 그대로 남아요.\n잠깐 멈추려면 "매월 반영하기"를 끄세요.' }[ED.t];
   if (!confirm(warn)) return;
   try { await q(sb.from(ED.t).delete().eq('id', ED.id)); } catch (e) { $('#ed-err').textContent = errMsg(e); return; }
   closeSheet(); toast('지웠어요');
@@ -1780,7 +1857,7 @@ async function afterLogin(){
     const me = await q(sb.from('members').select('*').eq('user_id', S.session.user.id).maybeSingle());
     if (!me) { S.view = 'onboard'; render(); return; }
     S.member = me;
-    await loadBase(); await loadYear();
+    await loadBase(); await postFixed(); await loadYear();
     if (S.tab === 'fixed') await loadFixedExtras();
     S.view = 'app';
   } catch (e) {
@@ -1975,7 +2052,7 @@ document.addEventListener('click', async e => {
       }
       case 'e-save': await saveEntry(el, !!el.dataset.more); break;
       case 'e-del': {
-        if (!confirm(E.fixed ? '이 거래를 지울까요? 고정 항목에서도 기록 전 상태로 돌아가요.' : '이 거래를 지울까요?')) break;
+        if (!confirm(E.fixedExp ? '이 거래를 지울까요?\n고정 지출이라 이번 달만 빠지고, 다음 달부터는 계속 들어가요.' : E.fixed ? '이 거래를 지울까요? 통장 이동 목록에서도 기록 전 상태로 돌아가요.' : '이 거래를 지울까요?')) break;
         await q(sb.from('transactions').delete().eq('id', E.id));
         closeSheet(); toast('지웠어요'); await refresh(); break;
       }
@@ -1986,6 +2063,7 @@ document.addEventListener('click', async e => {
       }
       case 'month-input': openMonthInput(); break;
       case 'imp-open': openImport(); break;
+      case 'settab': S.setTab = el.dataset.v; store.set('settab', S.setTab); render(); break;
       case 'imp-who': IMP.who = el.dataset.v; pickIn(el.parentElement, el); break;
       case 'imp-save': await saveImport(el); break;
       case 'mi-fill': {
@@ -2059,7 +2137,7 @@ document.addEventListener('click', async e => {
       }
       case 'ed-new': openEditor(el.dataset.t, null); break;
       case 'ed-open': {
-        const list = { accounts: S.accounts, fixed_items: S.fixed }[el.dataset.t];
+        const list = { accounts: S.accounts, fixed_items: S.fixed, fixed_expenses: S.fexp }[el.dataset.t];
         const row = list.find(x => x.id === id); if (row) openEditor(el.dataset.t, row); break;
       }
       case 'ed-del': await deleteEditor(); break;
