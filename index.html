@@ -124,6 +124,12 @@ button{cursor:pointer;background:none;border:0}
 .sum.ppl thead th:first-child{background:#fff;border-left-color:transparent;border-top-color:transparent}
 .sum.ppl .h-u1{background:#B6D7A8} .sum.ppl .h-u2{background:#FFD966} .sum.ppl .h-j{background:#E5E7EA} .sum.ppl .h-tot{background:#D0D4D9}
 .sum.ppl td.tot{font-weight:800;background:#E9EBEE}
+.sub-t{font-size:15px;font-weight:800;margin:4px 0 8px}
+.sum.shb thead th{font-size:12.5px} .sum.shb thead th:first-child{text-align:left;background:#E5E7EA}
+.sum.shb .h-lim{background:#E8F2F9} .sum.shb .h-use{background:#FCE4EC} .sum.shb .h-left{background:#D4F0E0} .sum.shb .h-rt{background:#F1F3F5}
+.sum.shb tbody th{width:30%} .sum.shb .t-grp th{background:#FFF4D6;font-weight:800} .sum.shb .t-grp td{font-weight:750}
+.sum.shb td.rt{white-space:nowrap;min-width:84px} .sum.shb .rb{display:block;height:4px;background:#E5E7EA;margin-top:4px;border-radius:2px;overflow:hidden} .sum.shb .rb b{display:block;height:100%;background:#00b894}
+@media (max-width:480px){.sum.shb th,.sum.shb td{padding:7px 4px;font-size:12px}.sum.shb tbody th{width:auto;white-space:normal;word-break:keep-all}.sum.shb td.rt{min-width:52px}}
 .tx-top>div{min-width:0}
 .sum.ppl thead th,.sum.ppl td{width:18.5%} .sum.ppl tbody th,.sum.ppl thead th:first-child{width:26%}
 @media (max-width:480px){.sum.ppl th,.sum.ppl td{padding:7px 4px;font-size:12px}.sum.ppl tbody th,.sum.ppl thead th:first-child{min-width:0;width:64px}.sum.ppl tbody th{white-space:normal;word-break:keep-all;line-height:1.25}.sum.ppl td,.sum.ppl thead th{width:auto}.sum .t-nat th,.sum .t-tr th{padding-left:10px}}
@@ -282,6 +288,8 @@ button{cursor:pointer;background:none;border:0}
 .yin.r{text-align:right;font-variant-numeric:tabular-nums}
 .ysel{width:100%;height:31px;border:0;background:var(--yin);padding:0 6px;font-size:13px;color:var(--ink)}
 .ysel:focus{outline:2px solid var(--yin-bd);outline-offset:-2px}
+.stbl td.ck{text-align:center;width:64px} .stbl td.ck input{width:18px;height:18px;accent-color:var(--strong)}
+.sb-row{padding:12px 14px;border-bottom:1px solid var(--line)} .sb-row:last-child{border-bottom:0} .sb-row b{display:block;margin-bottom:8px;font-size:14px}
 .add-row{display:block;width:100%;text-align:left;padding:7px 8px;color:var(--link);font-weight:650;font-size:12.5px;border-bottom:1px solid var(--line2)}
 .add-row:hover{background:var(--cell)}
 .sub-k{font-size:12px;font-weight:750;color:var(--mid);padding:8px 2px 0}
@@ -611,6 +619,56 @@ async function refresh(all = false){
 }
 
 /* ===== 계산: 거래내역 (양식의 SUMIFS를 그대로 옮김) ===== */
+// 공용 통장 묶음(생활비·계절비)과 신용카드 결제수단 — 설정에서 정해요
+function sharedBudgets(){
+  const list = (S.settings?.shared_budgets || []).filter(b => b && b.name);
+  return list.length ? list : [{ name: '생활비', items: [] }, { name: '계절비', items: [] }];
+}
+function sharedOf(itemId){ if (!itemId) return null; for (const b of sharedBudgets()) if ((b.items || []).includes(itemId)) return b.name; return null; }
+const expAcct = x => x.from_item_id || payLink(x.pay_method);
+const isCardPay = p => !!p && (S.settings?.card_methods || []).includes(p);
+// 사람별 현금흐름: 공용 통장에서 나간 지출은 빼고(그 통장으로 보낸 자동 이체로 잡힘), 고정비·신용카드·기타로 나눠요
+function personStats(m, w){
+  const r = { income: 0, fixed: 0, card: 0, other: 0, transfer: 0 };
+  for (const x of S.ytx) {
+    if (txM(x) !== m || (w && whoKey(x) !== w)) continue;
+    if (x.type === '수입') r.income += x.amount;
+    else if (x.type === '이체') r.transfer += x.amount;
+    else if (!sharedOf(expAcct(x))) {
+      if (x.fixed_expense_id || x.nature === '정기') r.fixed += x.amount;
+      else if (isCardPay(x.pay_method)) r.card += x.amount;
+      else r.other += x.amount;
+    }
+  }
+  r.expense = r.fixed + r.card + r.other; r.surplus = r.income - r.expense; r.left = r.surplus - r.transfer;
+  return r;
+}
+// 공용 통장 한도: 그달 그 통장으로 들어온 자동 이체 = 한도, 그 통장에서 나간 지출 = 사용액
+function sharedStats(m){
+  return sharedBudgets().map(b => {
+    const per = (b.items || []).filter(id => S.items.some(i => i.id === id)).map(id => {
+      let lim = 0, used = 0;
+      for (const x of S.ytx) {
+        if (txM(x) !== m) continue;
+        if (x.type === '이체' && x.to_item_id === id) lim += x.amount;
+        else if (x.type === '지출' && expAcct(x) === id) used += x.amount;
+      }
+      return { id, name: itemName(id), lim, used, left: lim - used };
+    });
+    const lim = per.reduce((t, p) => t + p.lim, 0), used = per.reduce((t, p) => t + p.used, 0);
+    return { name: b.name, per, lim, used, left: lim - used };
+  });
+}
+function viewSharedSetup(){
+  const accs = accList();
+  const rows = sharedBudgets().map(b => `<div class="sb-row"><b>${esc(b.name)}</b><div class="chips">${accs.map(it => {
+    const on = (b.items || []).includes(it.id);
+    return `<button class="chip ${on ? 'on' : ''}" aria-pressed="${on}" data-act="sb-toggle" data-b="${esc(b.name)}" data-id="${it.id}">${esc(it.name)}</button>`;
+  }).join('')}</div></div>`).join('');
+  return `<p class="cap">거래내역의 '생활비 · 계절비 사용 한도' 표에 들어갈 통장이에요. 매달 이 통장들로 보내는 자동 이체가 사용 한도가 되고, 이 통장에서 나간 지출이 사용액이 돼요.</p>
+    <div class="page" style="margin-top:10px">${rows}</div>
+    <p class="foot">※ 한 통장은 한 묶음에만 들어가요. 목록은 설정 &gt; 자산 목록의 현금·저축 항목이에요.</p>`;
+}
 // 거래의 사용자: 두 사람 이름이 아니면 '공동'
 function whoKey(x){ const [u1, u2] = users(); return x.who === u1 || (u2 && x.who === u2) ? x.who : '공동'; }
 function monthStats(m, w){
@@ -932,20 +990,33 @@ function viewTx(){
   const m = curM(), s = monthStats(m), [u1, u2] = users(), st = S.settings || {};
   const list = txSorted(m);
   const cols = [u1, ...(u2 ? [u2] : [])];
-  if (S.ytx.some(x => txM(x) === m && whoKey(x) === '공동')) cols.push('공동');
-  const per = cols.map(w => monthStats(m, w));
+  const joint = personStats(m, '공동');
+  if (joint.income || joint.expense || joint.transfer) cols.push('공동');
+  const per = cols.map(w => personStats(m, w)), all = personStats(m);
   const cell = (v, signed) => `<td class="${signed && v < 0 ? 'neg' : ''}">${signed ? (fmt(v) || '0') : won(v)}</td>`;
-  const line = (cls, label, f, signed) => `<tr class="${cls}"><th>${label}</th>${per.map(r => cell(f(r), signed)).join('')}${cell(f(s), signed).replace('<td class="', '<td class="tot ')}</tr>`;
+  const line = (cls, label, f, signed) => `<tr class="${cls}"><th>${label}</th>${per.map(r => cell(f(r), signed)).join('')}${cell(f(all), signed).replace('<td class="', '<td class="tot ')}</tr>`;
   const headCls = c => c === u1 ? 'h-u1' : c === u2 ? 'h-u2' : 'h-j';
   const summary = `<div class="tbl-wrap"><table class="tbl sum ppl"><thead><tr><th></th>${cols.map(c => `<th class="${headCls(c)}">${esc(c)}</th>`).join('')}<th class="h-tot">합계</th></tr></thead><tbody>
       ${line('t-in', '수입', r => r.income)}
       ${line('t-out', '지출', r => r.expense)}
-      ${NATURES.map(n => line('t-nat', natL(n), r => r[n])).join('')}
+      ${line('t-nat', '고정비', r => r.fixed)}
+      ${line('t-nat', '신용카드', r => r.card)}
+      ${all.other ? line('t-nat', '기타 지출', r => r.other) : ''}
       ${line('t-sv', '현금흐름 잉여금', r => r.surplus, true)}
       ${line('t-tr', '자동 이체', r => r.transfer)}
       ${line('t-left', '사용 가능 잔액', r => r.left, true)}
     </tbody></table></div>
-    <p class="foot">※ 사람별 칸은 거래를 입력할 때 고른 사용자 기준이에요.<br>※ 사용 가능 잔액 = 수입 − 지출 − 자동 이체(청약·적금·생활비·계절비 등으로 보낸 돈)</p>`;
+    <p class="foot">※ 사람별 칸은 거래를 입력할 때 고른 사용자 기준이에요. 신용카드는 설정 &gt; 기본 정보 ③에서 신용카드로 체크한 결제수단이에요.<br>※ 생활비·계절비 통장에서 나간 돈은 이 표에 넣지 않고 아래 공용 통장 표에 따로 있어요. 이 표에는 그 통장으로 보낸 자동 이체로 잡혀요.<br>※ 사용 가능 잔액 = 수입 − 지출 − 자동 이체</p>`;
+  const sh = sharedStats(m), shTot = sh.reduce((t, b) => ({ lim: t.lim + b.lim, used: t.used + b.used }), { lim: 0, used: 0 });
+  const rate = (u, l) => l ? Math.round(u / l * 100) : null;
+  const srow = (cls, label, o) => { const r = rate(o.used, o.lim); return `<tr class="${cls}"><th>${label}</th><td>${won(o.lim)}</td><td>${won(o.used)}</td><td class="${o.lim - o.used < 0 ? 'neg' : ''}">${fmt(o.lim - o.used) || '0'}</td><td class="rt ${r !== null && r > 100 ? 'neg' : ''}">${r === null ? '–' : r + '%'}${r !== null ? `<i class="rb"><b style="width:${Math.min(r, 100)}%;${r > 100 ? 'background:var(--r-val)' : ''}"></b></i>` : ''}</td></tr>`; };
+  const hasShared = sh.some(b => b.per.length);
+  const sharedTbl = hasShared ? `<div class="tbl-wrap"><table class="tbl sum shb"><thead><tr><th>공용 통장</th><th class="h-lim">사용 한도</th><th class="h-use">사용액</th><th class="h-left">잔액</th><th class="h-rt">사용률</th></tr></thead><tbody>
+      ${sh.filter(b => b.per.length).map(b => srow('t-grp', esc(b.name), b) + (b.per.length > 1 ? b.per.map(p => srow('t-nat', '└ ' + esc(p.name), p)).join('') : '')).join('')}
+      ${srow('t-left', '전체', shTot)}
+    </tbody></table></div>
+    <p class="foot">※ 사용 한도 = 그달 그 통장으로 들어온 자동 이체, 사용액 = 그 통장에서 나간 지출(거래에서 나간 통장을 고르거나, 결제수단이 그 통장에 연결된 지출).<br>※ 어떤 통장을 생활비·계절비로 볼지는 설정 &gt; 고정 지출 · 자동 이체에서 바꿀 수 있어요.</p>`
+    : `<p class="hint">공용 통장(생활비·계절비)을 아직 정하지 않았어요. 설정 &gt; 고정 지출 · 자동 이체에서 정해 주세요.</p>`;
 
   const natTot = s.expense;
   const natPanel = `<div class="panel"><h3>지출성격 비중</h3><div class="pcap">고정비 · 생활비 · 계절비</div>
@@ -987,7 +1058,7 @@ function viewTx(){
 
   return `${sheetHead('📝 거래내역 · 월별 입력/조회', '날짜·사용자·거래성격·카테고리·상세·금액·결제수단을 입력하면 위쪽 합계와 그래프가 같이 바뀌어요.')}
     ${lookup('month')}
-    <div class="tx-top"><div>${summary}</div></div>
+    <div class="tx-top"><div>${summary}</div><div><h3 class="sub-t">🏦 생활비 · 계절비 사용 한도</h3>${sharedTbl}</div></div>
     <section class="sec"><h2>👀 월간 지출 한눈에 보기</h2>
       <div class="panels four">${natPanel}${natPanels}</div>
       ${catTable}</section>
@@ -1184,7 +1255,7 @@ function viewSettings(){
     return `<div><table class="stbl"><thead><tr><th>${gr.emoji} ${esc(gr.label)}</th><th>원래 금액</th><th></th></tr></thead><tbody>${its.map((it, i) => {
       const o = nn(it.opening), since = isNum(o) && it.opening_ym ? `${Number(it.opening_ym.slice(5, 7))}월 초 기준` : '';
       return `<tr><td><input class="yin" data-item-name="${it.id}" value="${esc(it.name)}" aria-label="${esc(gr.label)} 항목 이름"></td>
-      <td class="balc"><input class="yin r" data-item-open="${it.id}" inputmode="numeric" autocomplete="off" data-money value="${isNum(o) ? won(o) : ''}" placeholder="금액 입력" aria-label="${esc(it.name)} 원래 금액" title="${since}"></td>
+      <td class="balc"><input class="yin r" id="op-${it.id}" data-item-open="${it.id}" inputmode="numeric" autocomplete="off" data-money value="${isNum(o) ? won(o) : ''}" placeholder="금액 입력" aria-label="${esc(it.name)} 원래 금액" title="${since}"></td>
       <td class="act"><button data-act="item-up" data-id="${it.id}" ${i === 0 ? 'disabled style="opacity:.25"' : ''} aria-label="위로">↑</button><button data-act="item-del" data-id="${it.id}" aria-label="${esc(it.name)} 지우기">✕</button></td></tr>`;
     }).join('')}${its.length ? `<tr class="sumr"><td class="lbl">합계</td><td class="lbl r">${won(sum)}</td><td></td></tr>` : ''}</tbody></table>
       <button class="add-row" data-act="item-add" data-grp="${esc(gr.k)}">+ 항목 추가</button></div>`;
@@ -1204,14 +1275,15 @@ function viewSettings(){
         </tbody></table></div>
       <div class="card"><h3>② 카테고리 설정</h3><p class="cdesc">🚨 같은 이름은 쓸 수 없어요. 거래가 있는 카테고리를 지우면 숨김으로 바뀌어요.</p>${catTable('수입')}${catTable('지출')}</div>
       <div class="card"><h3>③ 결제수단 설정</h3>
-        <table class="stbl"><thead><tr><th>결제수단</th><th>빠지는 통장</th><th></th></tr></thead><tbody>${pays.map((p, i) => {
+        <table class="stbl"><thead><tr><th>결제수단</th><th>빠지는 통장</th><th>신용카드</th><th></th></tr></thead><tbody>${pays.map((p, i) => {
           const link = (st.pay_links || {})[p] || '';
           return `<tr><td><input class="yin" data-pay="${i}" value="${esc(p)}" aria-label="결제수단 이름"></td>
           <td class="w"><select class="ysel" data-paylink="${esc(p)}" aria-label="${esc(p)} 빠지는 통장"><option value="">(없음)</option>${accList(link).map(it => `<option value="${it.id}" ${it.id === link ? 'selected' : ''}>${esc(it.name)}</option>`).join('')}</select></td>
+          <td class="ck"><input type="checkbox" data-cardm="${esc(p)}" ${isCardPay(p) ? 'checked' : ''} aria-label="${esc(p)} 신용카드"></td>
           <td class="act"><button data-act="pay-del" data-i="${i}" aria-label="${esc(p)} 지우기">✕</button></td></tr>`;
         }).join('')}</tbody></table>
         <button class="add-row" data-act="pay-add">+ 결제수단 추가</button>
-        <p class="hint" style="margin-top:8px">그 결제수단으로 쓴 지출이 고른 통장 잔액에서 빠져요. 신용카드는 카드값이 나가는 통장을 고르세요(실제 출금은 다음 달이지만 쓴 달에 빠진 걸로 계산해요).</p></div>
+        <p class="hint" style="margin-top:8px">그 결제수단으로 쓴 지출이 고른 통장 잔액에서 빠져요. 신용카드는 카드값이 나가는 통장을 고르세요(실제 출금은 다음 달이지만 쓴 달에 빠진 걸로 계산해요). 신용카드에 체크한 결제수단은 거래내역 표에서 사람별 '신용카드' 줄로 모여요.</p></div>
       <div class="card"><h3>④ ${y}년 목표금액 설정</h3>
         <table class="stbl"><thead><tr><th>구분</th><th>목표금액</th></tr></thead><tbody>
           <tr><td class="lbl">순자산</td><td>${money('goal_net', g.goal_net, 'goal')}</td></tr>
@@ -1226,6 +1298,7 @@ function viewSettings(){
     </div>`;
   else if (tab === 'fixed') body = `<section class="sec" style="margin-top:22px"><h2>📌 고정 지출</h2>${viewFixedExpenses()}</section>
     <section class="sec"><h2>🔁 자동 이체</h2>${viewAutoTransfers()}</section>
+    <section class="sec"><h2>🏦 공용 통장 (사용 한도)</h2>${viewSharedSetup()}</section>
 `;
   else if (tab === 'assets') body = `<p class="cap" style="margin-top:16px">항목마다 원래 들어있던 금액(시작 잔액)을 넣어 주세요. 그 금액에 매달 수입·지출·자동 이체로 들어오고 나간 돈을 더하고 뺀 잔액은 💰 자산현황 탭에서 보여요.</p>
       <div style="margin-top:10px"><button class="btn ghost sm" data-act="tab" data-tab="assets">💰 자산현황에서 지금 잔액 보기</button></div>
@@ -1341,7 +1414,11 @@ function viewShell(){
 function render(keep){
   const app = $('#app');
   let focusId = null, sx = 0, gx = 0;
-  if (keep) { focusId = document.activeElement?.id || null; sx = scrollY; gx = $('#agrid-wrap')?.scrollLeft || 0; }
+  let typing = null;
+  if (keep) {
+    const a = document.activeElement; focusId = a?.id || null; sx = scrollY; gx = $('#agrid-wrap')?.scrollLeft || 0;
+    if (focusId && 'value' in a && a.value !== a.defaultValue) typing = a.value;
+  }
   if (S.view === 'boot' || S.view === 'loading') app.innerHTML = '<div class="center-msg">불러오는 중</div>';
   else if (!S.session) app.innerHTML = viewLogin();
   else if (S.view === 'onboard') app.innerHTML = viewOnboard();
@@ -1353,7 +1430,7 @@ function render(keep){
   if (keep) {
     const g = $('#agrid-wrap'); if (g) g.scrollLeft = gx;
     scrollTo(0, sx);
-    if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus({ preventScroll: true }); try { el.select(); } catch {} } }
+    if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus({ preventScroll: true }); if (typing !== null) { el.value = typing; try { el.setSelectionRange(typing.length, typing.length); } catch {} } else { try { el.select(); } catch {} } } }
   }
 }
 
@@ -1587,8 +1664,9 @@ async function saveSetting(el){
     if (list.includes(v)) { el.value = old; toast('같은 이름이 이미 있어요.'); return; }
     list[i] = v;
     const links = { ...(st.pay_links || {}) }; if (links[old]) { links[v] = links[old]; delete links[old]; }
-    await q(sb.from('household_settings').update({ pay_methods: list, pay_links: links }).eq('household_id', S.household.id));
-    st.pay_links = links;
+    const cards = (st.card_methods || []).map(x => x === old ? v : x);
+    await q(sb.from('household_settings').update({ pay_methods: list, pay_links: links, card_methods: cards }).eq('household_id', S.household.id));
+    st.pay_links = links; st.card_methods = cards;
     await q(sb.from('transactions').update({ pay_method: v }).eq('pay_method', old));
     st.pay_methods = list; toast('저장했어요. 기존 거래내역도 같이 바꿨어요');
     await refresh(); return;
@@ -1616,6 +1694,20 @@ async function saveItemOpening(el){
   }
   try { await q(sb.from('asset_items').update(patch).eq('id', id)); } catch (e) { el.value = isNum(old) ? won(old) : ''; toast(errMsg(e)); return; }
   Object.assign(it, patch); rebuildAssets(); toast('저장했어요'); render(true);
+}
+async function saveCardMethod(el){
+  const p = el.dataset.cardm, list = (S.settings.card_methods || []).filter(x => x !== p);
+  if (el.checked) list.push(p);
+  try { await q(sb.from('household_settings').update({ card_methods: list }).eq('household_id', S.household.id)); } catch (e) { el.checked = !el.checked; toast(errMsg(e)); return; }
+  S.settings.card_methods = list; toast('저장했어요');
+}
+async function saveSharedBudget(name, id){
+  const list = sharedBudgets().map(b => ({ name: b.name, items: [...(b.items || [])] }));
+  for (const b of list) b.items = b.items.filter(x => x !== id || b.name === name);   // 한 통장은 한 묶음에만
+  const b = list.find(x => x.name === name); if (!b) return;
+  b.items = b.items.includes(id) ? b.items.filter(x => x !== id) : [...b.items, id];
+  try { await q(sb.from('household_settings').update({ shared_budgets: list }).eq('household_id', S.household.id)); } catch (e) { toast(errMsg(e)); return; }
+  S.settings.shared_budgets = list; toast('저장했어요'); render(true);
 }
 async function savePayLink(el){
   const p = el.dataset.paylink, links = { ...(S.settings.pay_links || {}) };
@@ -2023,8 +2115,17 @@ document.addEventListener('input', e => {
     el.value = d ? Number(d).toLocaleString('ko-KR') : '';
   }
 });
+// 아이폰(사파리·크롬)은 입력 중에 쉼표를 넣어 값을 바꾸면 change가 안 오는 경우가 있어,
+// 금액 칸은 칸을 벗어날 때(focusout)도 저장하고, 같은 값은 한 번만 처리해요.
+const MONEY_COMMIT = 'input[data-money].cin, input[data-money][data-item-open], input[data-money][data-goal], input[data-money][data-set]';
+const committed = new WeakMap();
+document.addEventListener('focusout', e => {
+  const el = e.target;
+  if (el.matches && el.matches(MONEY_COMMIT) && el.value !== el.defaultValue && committed.get(el) !== el.value) el.dispatchEvent(new Event('change', { bubbles: true }));
+});
 document.addEventListener('change', async e => {
   const el = e.target;
+  if (el.matches && el.matches(MONEY_COMMIT)) { if (committed.get(el) === el.value) return; committed.set(el, el.value); }
   try {
     if (el.id === 'imp-file' && el.files?.[0]) {
       const f = el.files[0];
@@ -2047,6 +2148,7 @@ document.addEventListener('change', async e => {
     if (el.matches('.cin')) { await saveCell(el); return; }
     if (el.matches('[data-item-open]')) { await saveItemOpening(el); return; }
     if (el.matches('[data-paylink]')) { await savePayLink(el); return; }
+    if (el.matches('[data-cardm]')) { await saveCardMethod(el); return; }
     if (el.matches('[data-set],[data-goal],[data-cat],[data-pay],[data-item-name]')) await saveSetting(el);
   } catch (ex) { console.error(ex); toast(errMsg(ex)); }
 });
@@ -2187,6 +2289,7 @@ document.addEventListener('click', async e => {
         else { E.pay = el.dataset.v; pickIn(el.parentElement, el); }
         break;
       }
+      case 'sb-toggle': await saveSharedBudget(el.dataset.b, id); break;
       case 'e-out': {
         if (E.outItem === id) { E.outItem = ''; el.classList.remove('on'); el.setAttribute('aria-checked', 'false'); }
         else { E.outItem = id; pickIn(el.parentElement, el); }
@@ -2270,9 +2373,10 @@ document.addEventListener('click', async e => {
         const i = Number(el.dataset.i), list = [...(S.settings.pay_methods || [])];
         if (!confirm(`'${list[i]}'을 목록에서 뺄까요? 이미 쓴 거래내역의 결제수단은 그대로 남아요.`)) break;
         const links = { ...(S.settings.pay_links || {}) }; delete links[list[i]];
+        const cards = (S.settings.card_methods || []).filter(x => x !== list[i]);
         list.splice(i, 1);
-        await q(sb.from('household_settings').update({ pay_methods: list, pay_links: links }).eq('household_id', S.household.id));
-        S.settings.pay_methods = list; S.settings.pay_links = links; rebuildAssets(); toast('뺐어요'); render(true); break;
+        await q(sb.from('household_settings').update({ pay_methods: list, pay_links: links, card_methods: cards }).eq('household_id', S.household.id));
+        S.settings.pay_methods = list; S.settings.pay_links = links; S.settings.card_methods = cards; rebuildAssets(); toast('뺐어요'); render(true); break;
       }
       case 'ed-new': openEditor(el.dataset.t, null); break;
       case 'ed-open': {
