@@ -869,7 +869,11 @@ function trRoute(x){
   const to = acc(x.to_account_id)?.name || itemName(x.to_item_id) || '?';
   return `${from} → ${to}`;
 }
-function payName(x){ return x.type === '이체' && (x.to_item_id || x.from_item_id) ? trRoute(x) : (x.pay_method || acc(x.account_id)?.name || ''); }
+function payName(x){
+  if (x.type === '이체' && (x.to_item_id || x.from_item_id)) return trRoute(x);
+  if (x.type === '수입' && x.to_item_id) return itemName(x.to_item_id) || '';
+  return x.pay_method || acc(x.account_id)?.name || '';
+}
 function txTag(x){ return x.fixed_expense_id ? '<span class="fx-tag">고정</span>' : x.auto_transfer_id ? '<span class="fx-tag">자동이체</span>' : ''; }
 function natCell(x){
   if (x.type === '이체') return '이체';
@@ -926,7 +930,7 @@ function viewTx(){
       <span class="t">${esc(txTitle(x))}${txTag(x)}</span><span class="a ${x.type === '수입' ? 'in' : ''}">${x.type === '수입' ? '+' : ''}${won(x.amount)}</span>
       <span class="s"><span>${natCell(x)}</span><span>${mv ? (x.to_item_id ? '저축·자산 이체' : '통장 이동') : esc(c?.name || '분류 없음')}</span><span>${esc(x.who)}</span>${payName(x) ? `<span>${esc(payName(x))}</span>` : ''}${x.memo && x.detail ? `<span>${esc(x.memo)}</span>` : ''}</span></button>`;
   }).join('');
-  const listHtml = list.length ? `<div class="tbl-wrap txt-wrap"><table class="tbl txt"><thead><tr><th>월</th><th>날짜</th><th>사용자</th><th>거래성격</th><th>카테고리</th><th>상세</th><th>금액</th><th>결제수단</th><th>메모</th></tr></thead><tbody>${tableRows}</tbody></table></div><div class="txl">${cardRows}</div>`
+  const listHtml = list.length ? `<div class="tbl-wrap txt-wrap"><table class="tbl txt"><thead><tr><th>월</th><th>날짜</th><th>사용자</th><th>거래성격</th><th>카테고리</th><th>상세</th><th>금액</th><th>결제수단·통장</th><th>메모</th></tr></thead><tbody>${tableRows}</tbody></table></div><div class="txl">${cardRows}</div>`
     : `<div class="empty-box">${curM()}월 거래가 아직 없어요. 오른쪽 아래 <b>+ 거래 입력</b>으로 첫 거래를 넣어 보세요.</div>`;
 
   return `${sheetHead('📝 거래내역 · 월별 입력/조회', '날짜·사용자·거래성격·카테고리·상세·금액·결제수단을 입력하면 위쪽 합계와 그래프가 같이 바뀌어요.')}
@@ -1300,8 +1304,8 @@ function defaultDate(){
 }
 function openEntry(tx){
   if (tx && tx.type === '이체') { openTransfer(tx); return; }
-  if (tx) E = { id: tx.id, nature: tx.type === '수입' ? '수입' : (NATURES.includes(tx.nature) ? tx.nature : '일상'), amount: tx.amount, date: tx.tx_date, category_id: tx.category_id, who: tx.who, detail: tx.detail ?? (tx.memo || ''), memo: tx.detail ? (tx.memo || '') : '', pay: tx.pay_method || '', fixed: !!tx.fixed_item_id, fixedExp: !!tx.fixed_expense_id, oldMemoAsDetail: !tx.detail && !!tx.memo };
-  else E = { id: null, nature: store.get('nature') || '일상', amount: 0, date: defaultDate(), category_id: null, who: myUser(), detail: '', memo: '', pay: store.get('pay') || '' };
+  if (tx) E = { id: tx.id, nature: tx.type === '수입' ? '수입' : (NATURES.includes(tx.nature) ? tx.nature : '일상'), amount: tx.amount, date: tx.tx_date, category_id: tx.category_id, who: tx.who, detail: tx.detail ?? (tx.memo || ''), memo: tx.detail ? (tx.memo || '') : '', pay: tx.pay_method || '', inItem: tx.to_item_id || '', fixed: !!tx.fixed_item_id, fixedExp: !!tx.fixed_expense_id, oldMemoAsDetail: !tx.detail && !!tx.memo };
+  else E = { id: null, nature: store.get('nature') || '일상', amount: 0, date: defaultDate(), category_id: null, who: myUser(), detail: '', memo: '', pay: store.get('pay') || '', inItem: store.get('initem') || '' };
   if (E.nature === '수입' && !tx) E.nature = '일상';
   openSheet(E.id ? '거래 고치기' : '거래 입력', '');
   renderEntry();
@@ -1321,10 +1325,20 @@ function renderEntry(){
     <div class="fld"><span>카테고리</span><div class="chips" role="radiogroup" aria-label="카테고리">${cats.map(c => `<button class="chip ${E.category_id === c.id ? 'on' : ''}" role="radio" aria-checked="${E.category_id === c.id}" data-act="e-cat" data-id="${c.id}">${esc(c.name)}</button>`).join('')}</div></div>
     <label class="fld"><span>상세</span><input id="e-detail" value="${esc(E.detail)}" placeholder="${type === '수입' ? '예: 12월 급여' : '예: 이마트 장보기'}" maxlength="60"></label>
     <div class="fld"><span>금액</span><label class="amt"><input id="e-amt" inputmode="numeric" autocomplete="off" data-money value="${E.amount ? won(E.amount) : ''}" placeholder="0" aria-label="금액"><b>원</b></label></div>
-    <div class="fld"><span>결제수단</span><div class="chips" role="radiogroup" aria-label="결제수단">${pays.map(p => `<button class="chip ${E.pay === p ? 'on' : ''}" role="radio" aria-checked="${E.pay === p}" data-act="e-pay" data-v="${esc(p)}">${esc(p)}</button>`).join('')}</div></div>
+    ${type === '수입' ? inAccField() : `<div class="fld"><span>결제수단</span><div class="chips" role="radiogroup" aria-label="결제수단">${pays.map(p => `<button class="chip ${E.pay === p ? 'on' : ''}" role="radio" aria-checked="${E.pay === p}" data-act="e-pay" data-v="${esc(p)}">${esc(p)}</button>`).join('')}</div></div>`}
     <label class="fld"><span>메모 (선택)</span><input id="e-memo" value="${esc(E.memo)}" maxlength="80"></label>
     <p class="err" id="e-err" role="alert"></p>
     <div class="actions">${E.id ? '<button class="btn ghost danger" data-act="e-del">삭제</button>' : '<button class="btn ghost" data-act="e-save" data-more="1">저장하고 이어서 입력</button>'}<button class="btn primary grow" data-act="e-save">${E.id ? '고친 내용 저장' : '저장'}</button></div>`;
+}
+// 수입이 들어온 통장: 설정 > 자산 목록의 '현금·저축' 항목
+function inAccList(){
+  return S.items.filter(i => i.grp === '현금·저축' && (i.active || i.id === E.inItem)).sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name));
+}
+function inAccField(){
+  const list = inAccList();
+  if (E.inItem && !list.some(i => i.id === E.inItem)) E.inItem = '';
+  return `<div class="fld"><span>들어온 통장</span>${list.length ? `<div class="chips" role="radiogroup" aria-label="들어온 통장">${list.map(i => `<button class="chip ${E.inItem === i.id ? 'on' : ''}" role="radio" aria-checked="${E.inItem === i.id}" data-act="e-in" data-id="${i.id}">${esc(i.name)}</button>`).join('')}</div>` : ''}
+    <span class="hint">목록은 설정 &gt; 자산 목록의 '현금·저축' 항목이에요. 없는 통장은 거기에 추가하세요.</span></div>`;
 }
 function syncEntry(){
   if (!E) return;
@@ -1346,13 +1360,13 @@ async function saveEntry(btn, more){
   if (!(E.amount > 0)) return err('금액을 넣어 주세요.');
   const type = E.nature === '수입' ? '수입' : '지출';
   const row = { tx_date: E.date, type, nature: E.nature, amount: E.amount, category_id: E.category_id, who: E.who || '공동',
-    detail: E.detail.trim() || null, pay_method: E.pay || null, memo: E.memo.trim() || null };
+    detail: E.detail.trim() || null, pay_method: type === '수입' ? null : (E.pay || null), to_item_id: type === '수입' ? (E.inItem || null) : null, memo: E.memo.trim() || null };
   btn.disabled = true;
   try {
     if (E.id) await q(sb.from('transactions').update(row).eq('id', E.id));
     else await q(sb.from('transactions').insert({ ...row, account_id: null, to_account_id: null }));
   } catch (e) { btn.disabled = false; return err(errMsg(e)); }
-  if (!E.id) { store.set('pay', E.pay || ''); if (E.nature !== '수입') store.set('nature', E.nature); }
+  if (!E.id) { if (type === '수입') store.set('initem', E.inItem || ''); else { store.set('pay', E.pay || ''); store.set('nature', E.nature); } }
   const ym = row.tx_date.slice(0, 7), wasEdit = !!E.id;
   if (more) {
     Object.assign(E, { amount: 0, category_id: null, detail: '', memo: '' });
@@ -2064,6 +2078,11 @@ document.addEventListener('click', async e => {
       case 'e-pay': {
         if (E.pay === el.dataset.v) { E.pay = ''; el.classList.remove('on'); el.setAttribute('aria-checked', 'false'); }
         else { E.pay = el.dataset.v; pickIn(el.parentElement, el); }
+        break;
+      }
+      case 'e-in': {
+        if (E.inItem === id) { E.inItem = ''; el.classList.remove('on'); el.setAttribute('aria-checked', 'false'); }
+        else { E.inItem = id; pickIn(el.parentElement, el); }
         break;
       }
       case 'e-save': await saveEntry(el, !!el.dataset.more); break;
