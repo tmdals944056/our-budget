@@ -124,6 +124,8 @@ button{cursor:pointer;background:none;border:0}
 .sum tr:last-child>*{border-bottom:2px solid var(--mid)}
 .sum .t-in th{background:#FAEEFE} .sum .t-out th{background:#D2EAFB} .sum .t-nat th{background:#E8F2F9;padding-left:20px;font-weight:600}
 .sum .t-sv th{background:var(--y-h)}
+.sum .t-tr th{background:#E8F2F9;padding-left:20px;font-weight:600}
+.sum .t-left th{background:#D4F0E0;font-weight:800} .sum .t-left td{font-weight:800}
 .sum .u1 th{background:#B6D7A8} .sum .u2 th{background:#FFD966} .sum .t-fx th{background:#E8F2F9}
 .fx-tag{display:inline-block;margin-left:6px;padding:0 5px;font-size:10.5px;font-weight:750;color:var(--b-ink);background:var(--b-h);border-radius:3px;vertical-align:1px}
 .sum .gap td,.sum .gap th{border:0;background:#fff;padding:4px}
@@ -610,6 +612,9 @@ function monthStats(m){
   }
   r.surplus = r.income - r.expense;
   r.rate = r.income ? r.surplus / r.income : null;
+  // 자동 이체(청약·적금·생활비·계절비 통장으로 보내는 돈)와, 그걸 빼고 남은 쓸 수 있는 돈
+  r.transfer = S.ytx.filter(x => txM(x) === m && x.type === '이체').reduce((t, x) => t + x.amount, 0);
+  r.left = r.surplus - r.transfer;
   return r;
 }
 function yearRows(){
@@ -894,7 +899,10 @@ function viewTx(){
       <tr class="t-out"><th>총지출</th><td>${won(s.expense)}</td></tr>
       ${NATURES.map(n => `<tr class="t-nat"><th>${natL(n)}</th><td>${won(s[n])}</td></tr>`).join('')}
       <tr class="t-sv"><th>현금흐름 잉여금</th><td class="${s.surplus < 0 ? 'neg' : ''}">${fmt(s.surplus) || '0'}</td></tr>
-    </tbody></table>`;
+      <tr class="t-tr"><th>자동 이체</th><td>${won(s.transfer)}</td></tr>
+      <tr class="t-left"><th>사용 가능 잔액</th><td class="${s.left < 0 ? 'neg' : ''}">${fmt(s.left) || '0'}</td></tr>
+    </tbody></table>
+    <p class="foot">※ 사용 가능 잔액 = 총수입 − 총지출 − 자동 이체(청약·적금·생활비·계절비 등으로 보낸 돈)</p>`;
 
   const natTot = s.expense;
   const natPanel = `<div class="panel"><h3>지출성격 비중</h3><div class="pcap">고정비 · 생활비 · 계절비</div>
