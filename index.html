@@ -7,6 +7,10 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="가계부">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <title>우리 집 가계부</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>
@@ -291,6 +295,10 @@ button{cursor:pointer;background:none;border:0}
 .yin.r{text-align:right;font-variant-numeric:tabular-nums}
 .ysel{width:100%;height:31px;border:0;background:var(--yin);padding:0 6px;font-size:13px;color:var(--ink)}
 .ysel:focus{outline:2px solid var(--yin-bd);outline-offset:-2px}
+.appbox{margin-top:20px;border:1px solid var(--line2);background:#F8F9FA;padding:14px 16px}
+.appbox h3{font-size:15px;font-weight:800;margin-bottom:6px}
+.appbox p{color:var(--mid);margin-bottom:10px;line-height:1.6}
+.appbox p:last-child{margin-bottom:0}
 .stbl td.ck{text-align:center;width:64px} .stbl td.ck input{width:18px;height:18px;accent-color:var(--strong)}
 .sb-row{padding:12px 14px;border-bottom:1px solid var(--line)} .sb-row:last-child{border-bottom:0} .sb-row b{display:block;margin-bottom:8px;font-size:14px}
 .add-row{display:block;width:100%;text-align:left;padding:7px 8px;color:var(--link);font-weight:650;font-size:12.5px;border-bottom:1px solid var(--line2)}
@@ -494,6 +502,13 @@ const GRP_OF = Object.fromEntries(GRP.map(g => [g.k, g]));
 function parseMoney(v){ const s = String(v ?? ''); const n = Number(s.replace(/[^\d]/g, '')) || 0; return /^\s*-/.test(s) ? -n : n; }
 function moneyOrNull(v){ return String(v ?? '').replace(/[^\d]/g, '') === '' ? null : parseMoney(v); }
 const realYm = () => todayStr().slice(0, 7);
+// 앱(홈 화면 설치)
+let installEvt = null;
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
+addEventListener('appinstalled', () => { installEvt = null; });
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 function todayStr(){ const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 function monthRange(ym){ const [y, m] = ym.split('-').map(Number); const last = new Date(y, m, 0).getDate(); return [`${ym}-01`, `${ym}-${pad(last)}`, last]; }
 function addMonth(ym, k){ const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + k, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
@@ -1322,6 +1337,13 @@ function viewSettings(){
         <div class="kv"><span>내 계정 이름</span><b>${esc(me?.display_name)}</b><button class="link" data-act="me-rename">바꾸기</button></div>
         <div class="kv"><span>로그인 이메일</span><b>${esc(S.session?.user?.email || '')}</b><span></span></div>
         <div class="kv"><span>비밀번호</span><b>••••••</b><button class="link" data-act="pw-open">바꾸기</button></div>
+      </div>
+      <div class="appbox">
+        <h3>📲 휴대폰 앱으로 쓰기</h3>
+        ${isStandalone() ? '<p>지금 앱으로 쓰고 있어요.</p>'
+          : installEvt ? `<p>버튼을 누르면 홈 화면에 가계부 앱이 생겨요.</p><button class="btn primary" data-act="app-install">앱 설치</button>`
+          : isIOS() ? `<p>사파리나 크롬에서 <b>공유 버튼(네모에 위쪽 화살표)</b> → <b>홈 화면에 추가</b>를 누르면 홈 화면에 가계부 앱이 생겨요. 앱에서는 처음 한 번만 다시 로그인해 주세요.</p>`
+          : `<p>브라우저 메뉴(⋮)에서 <b>앱 설치</b> 또는 <b>홈 화면에 추가</b>를 누르면 홈 화면에 가계부 앱이 생겨요.</p>`}
       </div>
       <div style="margin-top:16px"><button class="btn ghost" data-act="logout">로그아웃</button></div>`;
   return `${sheetHead(`⚙️ ${esc(u1)}${u2 ? 'ㆍ' + esc(u2) : ''}네 가계부 설정`)}
@@ -2402,6 +2424,12 @@ document.addEventListener('click', async e => {
         const v = await askText('내 계정 이름 바꾸기', '내 계정 이름', S.member?.display_name); if (!v) break;
         await q(sb.from('members').update({ display_name: v }).eq('user_id', S.member.user_id));
         S.member.display_name = v; toast('바꿨어요'); await refresh(true); break;
+      }
+      case 'app-install': {
+        if (!installEvt) break;
+        installEvt.prompt();
+        try { await installEvt.userChoice; } catch {}
+        installEvt = null; render(true); break;
       }
       case 'pw-open': {
         openSheet('비밀번호 바꾸기', `<form data-form="pw" novalidate>
